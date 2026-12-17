@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>旭能学院 · 培训计划交互原型</title>
+<style>
+:root{--navy:#00274c;--blue:#003f98;--yellow:#ffcb0b;--ink:#132d4c;--gray:#5d7088;--line:#e0e7f0;--bg:#f2f6fb;--soft:#ebf3ff;--green:#08765b}
+*{box-sizing:border-box}
+body{font:14px/1.62 "Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;color:var(--ink);background:var(--bg);margin:0}
+button,input,select,textarea{font:inherit;color:inherit;max-width:100%}
+input[type=checkbox]{accent-color:var(--blue);width:16px;height:16px;vertical-align:middle}
+input:not([type=checkbox]),select,textarea{padding:8px 12px;background:white;border:1px solid #cfdbea;border-radius:7px;min-width:0}
+button{cursor:pointer;border:0;display:inline-flex;align-items:center;justify-content:center;gap:7px;background:white;font-weight:600;border-radius:7px}
+button:disabled{opacity:.45;cursor:default}
+button:hover:not(:disabled){filter:brightness(.96)}
+button:focus-visible,input:focus,select:focus,textarea:focus,summary:focus-visible{outline:3px solid #83bef8;outline-offset:2px}
+svg{width:19px;height:19px;flex:none;vertical-align:middle}
+h1,h2,h3,p{margin:0}h1{font-size:25px;letter-spacing:.02em}h2{font-size:18px}h3{font-size:15px}small,.muted{font-size:13px;color:var(--gray)}
+aside{position:fixed;inset:0 auto 0 0;width:212px;display:flex;flex-direction:column;background:var(--navy);color:white;padding:0 14px 23px;overflow:auto}
+.brand{display:flex;align-items:center;gap:10px;margin:22px 8px 36px;font-size:21px;font-weight:bold;letter-spacing:1.2px;line-height:1.4}
+.brand svg{width:40px;height:40px}.brand small{display:block;color:#b8d4f4;font:9px/1.4 Arial;letter-spacing:1.4px}
+aside label{font-size:12px;color:#92afce;display:block;margin:0 13px 12px}
+nav button{background:none;color:#ccdff6;width:100%;justify-content:flex-start;padding:13px 15px;margin:3px 0;gap:12px;font-size:15px;font-weight:500}
+nav button.current{background:var(--blue);color:white;box-shadow:inset 3px 0 var(--yellow);font-weight:700}
+nav button.current svg{color:var(--yellow)}
+nav button:hover:not(:disabled){background:#154574}
+.sidefoot{margin-top:auto;padding:25px 8px 0;font-size:12px;color:#b3cbe5;line-height:1.9}
+.sidefoot b{color:var(--yellow)}
+#main{margin-left:212px}
+header,.row,.bar,.actions,.tabs{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.bar{justify-content:space-between}
+header{height:68px;padding:0 3.2%;background:white;border-bottom:1px solid var(--line);color:var(--gray);font-size:13px}
+header select{font-weight:600;color:var(--navy)}
+header .row{gap:10px}.avatar{background:#e2edff;color:var(--blue);font-weight:bold;border-radius:50%;display:inline-grid;place-items:center;width:32px;height:32px}
+main{max-width:1560px;margin:0 auto;padding:24px 3.2% 50px}
+.btn,.outline,.yellow{padding:9px 16px;min-height:40px}
+.btn{background:var(--blue);color:white}.outline{background:white;color:var(--blue);border:1px solid #cfdaea}
+.yellow{background:var(--yellow);color:var(--navy)}
+.link{background:none;color:var(--blue);padding:4px 0;font-size:13px}
+.card,.numbers{background:white;border:1px solid var(--line);border-radius:13px;box-shadow:0 3px 9px #0b355407;margin-top:18px}
+.pad{padding:20px 23px}.hero{margin-bottom:2px}.hero p{margin-top:5px}
+.tag{display:inline-block;border-radius:5px;background:var(--soft);color:var(--blue);font-size:12px;padding:3px 9px;font-weight:600;white-space:nowrap}
+.done{background:#e2f6ee;color:#087559}.warn{background:#fff2d8;color:#8d5400}.late{background:#fceae7;color:#aa3d25}.neutral{background:#eff2f6;color:var(--gray)}
+.numbers{display:grid;grid-template-columns:1.85fr repeat(4,1fr);align-items:center;padding:17px 13px}
+.gauge{display:flex;align-items:center;gap:16px;padding-left:12px}
+.ring{background:conic-gradient(var(--blue) var(--angle),#e5edf8 0);border-radius:50%;height:96px;width:96px;flex:none;display:grid;place-items:center}
+.ring span{border-radius:50%;background:white;width:80px;height:80px;display:grid;place-items:center;color:var(--blue);font:bold 22px Arial}
+.metric{padding:7px 10px 7px 20px;text-align:left;align-items:flex-start;gap:2px;flex-direction:column;border-left:1px solid var(--line);border-radius:0;font-weight:500;color:var(--gray)}
+.metric.active{background:var(--soft);border-radius:8px;border-color:transparent}
+.metric strong{color:var(--navy);font:bold 30px/1.35 Arial}
+.metric span{display:flex;align-items:center;gap:7px}
+.dot{display:inline-block;height:8px;width:8px;background:#2865c7;border-radius:50%}
+.dot.done{background:#11a67a}.dot.warn{background:#f5ab10}.dot.late{background:#e77653}
+.tabs{border-bottom:1px solid var(--line);gap:25px;padding:0 22px}
+.tabs button{padding:15px 0;border-radius:0;border-bottom:3px solid transparent;color:#536981;font-size:15px}
+.tabs button.active{color:var(--blue);border-color:var(--blue)}
+.filters{padding:16px 22px;gap:9px}.filters input{flex:1;min-width:154px;max-width:270px}
+.scroller{overflow:auto;border-radius:10px}
+table{width:100%;text-align:left;border-spacing:0;border-collapse:collapse;white-space:nowrap;font-size:13px}
+td,th{padding:13px 19px;border-bottom:1px solid #edf1f6}
+th{font-weight:500;color:#556984;background:#f6f9fd;padding-block:10px}
+td:first-child{font-weight:600}
+tr:last-child td{border:0}tr.focused td{background:#f7fbff}
+.detail{white-space:normal;padding:14px 20px;background:#f7fbff}
+.progress{width:76px;display:inline-block;margin-right:9px;height:6px;border-radius:8px;background:#e0e8f4;vertical-align:middle;overflow:hidden}
+.progress i{display:block;background:var(--blue);height:100%;border-radius:8px}
+.tasks,.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+.tile{padding:14px 16px;background:white;border:1px solid var(--line);border-radius:9px;overflow-wrap:anywhere}
+.tile p{margin:6px 0}.pad p+p{margin-top:6px}
+.pad h2,.pad h3{margin-bottom:8px}
+.note{border-radius:8px;background:var(--soft);color:#274d79;padding:12px 16px;font-size:13px;margin-top:16px}
+.notice{background:#fff8db;color:#685307}
+.footer{padding:14px 22px}
+.empty{text-align:center;padding:38px;color:var(--gray)}
+summary{cursor:pointer;font-weight:600}
+details p,details .scroller{margin-top:12px}
+dialog{border:0;border-radius:14px;color:var(--ink);width:min(730px,96vw);padding:0;max-height:90vh;box-shadow:0 20px 90px #0217363b}
+dialog::backdrop{background:#00173175}
+dialog>.bar{padding:17px 23px;border-bottom:1px solid var(--line)}
+dialog form{padding:18px 23px}dialog .actions{margin-top:18px;justify-content:flex-end}
+.field{font-size:13px;font-weight:bold;display:block;margin:10px 0}
+.field input:not([type=checkbox]),.field select,.field textarea{display:block;width:100%;font-weight:400;margin-top:6px}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-bottom:14px}
+.steps span{padding:8px 3px;border-bottom:3px solid var(--line);color:var(--gray);text-align:center;font-size:13px}
+.steps span.active{border-color:var(--yellow);color:var(--blue);font-weight:bold}
+.checks{max-height:256px;overflow:auto;border:1px solid var(--line);border-radius:8px;margin:12px 0}
+.checks label{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}
+.checks label:last-child{border:none}.checks small{margin-left:auto}
+#toast{position:fixed;z-index:100;bottom:28px;left:50%;transform:translateX(-50%);color:white;border-radius:8px;padding:13px 18px;background:var(--navy);box-shadow:0 4px 20px #00274c25;max-width:90vw;width:max-content}
+#toast:empty{display:none}
+#drop{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:28px;border:2px dashed #99b4d4;background:#f6faff;border-radius:9px;text-align:center;color:var(--blue);gap:12px;margin:15px 0}
+#drop.over{background:#e1edff;border-color:var(--blue)}
+#drop svg{width:35px;height:35px}.num{font:bold 28px/1.6 Arial;color:var(--blue)}
+.wrap{overflow-wrap:anywhere;min-width:0}
+@media(max-width:1140px){aside{width:178px;padding:0 9px 20px}.brand{font-size:18px;gap:5px}.brand small{letter-spacing:.7px}#main{margin-left:178px}.gauge{gap:8px;padding-left:3px}.metric{padding-left:12px}.ring{width:78px;height:78px}.ring span{width:65px;height:65px;font-size:18px}td,th{padding:11px}.progress{width:52px}.tasks{grid-template-columns:1fr 1fr}}
+@media(max-width:960px){aside{position:static;width:auto;padding:10px 3% 4px}.brand{margin:0 0 6px;font-size:17px}.brand small,.sidefoot,aside label,header>.crumb{display:none}.brand svg{width:29px;height:29px}nav{display:flex;white-space:nowrap;overflow:auto}nav button{font-size:14px;padding:9px 12px;flex:none;width:auto}#main{margin:0}header{height:auto;min-height:55px;padding-block:8px}main{padding-top:16px}.numbers{grid-template-columns:repeat(4,1fr);gap:6px;padding:12px}.gauge{grid-column:1/-1;gap:18px;padding:0 4px 8px}.metric{padding:8px;font-size:13px}.metric strong{font-size:23px}.metric small{display:none}.filters{padding:14px}.tabs{gap:16px;padding:0 14px}.tabs button{font-size:14px}.pad{padding:16px}.tiles{grid-template-columns:1fr}}
+@media(max-width:580px){h1{font-size:21px}h2{font-size:16px}.hero .row{gap:8px}.tabs{gap:13px;flex-wrap:nowrap;overflow:auto;white-space:nowrap}header .avatar,.profile-label,nav svg,.metric .dot{display:none}header .row{gap:6px}.metric{font-size:12px;padding:6px}.tasks{grid-template-columns:1fr}.btn,.yellow,.outline{padding:8px 11px;font-size:13px}.filters input{max-width:none;flex-basis:100%}.filters select{width:46%;flex-grow:1}dialog form{padding:14px}dialog .bar{padding:14px}.card,.numbers{margin-top:13px}.detail{padding:10px}.detail .tasks{max-width:76vw}.tag{padding:3px 6px}.steps span{font-size:12px}}
+@media(max-width:720px){
+ .scroller{overflow:visible}
+ .scroller table,.scroller tbody{display:block;white-space:normal}
+ .scroller thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .scroller tr{display:grid;grid-template-columns:1fr 1fr;gap:7px;border:1px solid var(--line);border-radius:10px;margin:10px 0;padding:12px}
+ .scroller td{padding:2px 0;border:0;overflow-wrap:anywhere}
+ .scroller td:before{display:block;content:attr(data-label);color:var(--gray);font-size:11px;font-weight:400}
+ #list .scroller,.card>.scroller:has(.attend){padding:0 12px}
+ #list .scroller tr{grid-template-columns:1.45fr 1fr;align-items:center;padding:11px 14px}
+ #list td:first-child{font-size:15px}
+ #list td:nth-child(even){text-align:right}
+ #list td:nth-child(5),#list td:nth-child(6){grid-column:1/-1}
+ #list td:nth-child(5){color:var(--gray)}
+ #list td:last-child .row{justify-content:space-between;border-top:1px dashed #cedceb;padding-top:6px}
+ #list td:before,.detail:before{display:none}
+ #list .scroller .focused{background:#f7fbff;border-bottom:none;border-radius:9px 9px 0 0;margin-bottom:0}
+ #list .scroller .expanded{display:block;background:#f7fbff;margin-top:0;padding-top:0;border-top:none;border-radius:0 0 9px 9px}
+ .expanded .detail{display:block;max-width:100%}
+ .expanded .detail .tasks{grid-template-columns:1fr 1fr;max-width:100%;gap:7px}
+ .expanded .tile{padding:10px}.expanded .tile small{font-size:11px}.expanded .tag{white-space:normal}
+ .expanded .tasks .tile{min-width:0}.progress{width:56px}
+}
+</style>
+</head>
+<body>
+<aside>
+ <div class="brand"><svg viewBox="0 0 44 44" fill="none" aria-hidden="true"><circle cx="22" cy="14" r="9" fill="#ffcb0b"/><path d="M2 16L20 23V39L2 32Z" fill="white"/><path d="M42 16L24 23V39L42 32Z" fill="#85b8ff"/><path d="M5 21L16 25M28 26L39 22" stroke="#003f98" stroke-width="2.5"/></svg><div>旭能学院<small>XUNENG ACADEMY</small></div></div>
+ <label id="area"></label><nav></nav>
+ <div class="sidefoot"><b>V2.0　设计评审</b><br>仅供体验，数据均为示例<br>刷新后恢复原始状态</div>
+</aside>
+<div id="main">
+ <header><div class="crumb"></div><div class="row"><span class="tag warn">交互原型</span><span class="profile-label">切换视角</span><select aria-label="切换视角" id="role"></select><span class="avatar"></span></div><button class="link" data-act="guide">体验指引</button></header>
+ <main></main>
+</div>
+<dialog aria-labelledby="dialogtitle"></dialog><div id="toast" role="status"></div>
+<script>
+'use strict'
+const $=s=>document.querySelector(s), main=$('main'), modal=$('dialog')
+const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const art={plan:'M4 5H20V21H4ZM8 3V7M16 3V7M4 10H20M8 14H11M14 14H16M8 17H11',course:'M2 4Q7 3 12 6Q17 3 22 4V19Q17 18 12 21Q7 18 2 19ZM12 6V21',ask:'M4 4H20V17H10L5 21V17H4ZM8 9H16M8 13H13',review:'M6 4H4V21H20V4H18M8 2H16V6H8ZM8 13L11 16L16 10',score:'M4 20V12H8V20ZM10 20V4H14V20ZM16 20V8H20V20Z',plus:'M5 12H19M12 5V19',up:'M4 16V21H20V16M12 16V3M6 9L12 3L18 9',close:'M5 5L19 19M19 5L5 19'}
+const icon=k=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+art[k]+'"/></svg>'
+const btn=(t,a,c='link',i='')=>'<button type="button" class="'+c+'" data-act="'+a+'">'+(i?icon(i):'')+t+'</button>'
+const tag=(t,c='')=>'<span class="tag '+c+'">'+esc(t)+'</span>'
+const choices=(list,value)=>list.map(x=>'<option '+(x===value?'selected':'')+'>'+esc(x)+'</option>').join('')
+const table=(fields,rows)=>'<div class="scroller"><table><thead><tr>'+fields.map(s=>'<th>'+s+'</th>').join('')+'</tr></thead><tbody>'+rows.replace(/<tr(.*?)>([\s\S]*?)<\/tr>/g,(_,attrs,body)=>{let ix=0;return '<tr'+attrs+'>'+body.replace(/<td(?=[ >])/g,()=>'<td data-label="'+fields[ix++]+'"')+'</tr>'})+'</tbody></table></div>'
+const row=(...cells)=>'<tr>'+cells.map(x=>'<td>'+x+'</td>').join('')+'</tr>'
+const hero=(t,s,a='')=>'<div class="bar hero"><div><h1>'+t+'</h1><p class="muted">'+s+'</p></div><div class="actions">'+a+'</div></div>'
+const panel=(s)=>'<div class="card pad">'+s+'</div>'
+let toastTimer
+function toast(msg){$('#toast').textContent=msg;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').textContent='',3600)}
+function dialog(title,body,actions=''){
+ modal.innerHTML='<div class="bar"><h2 id="dialogtitle">'+title+'</h2>'+btn(icon('close')+'<span>关闭</span>','close')+'</div><form>'+body+(actions?'<div class="actions">'+actions+'</div>':'')+'</form>'
+ modal.querySelector('form').onsubmit=e=>e.preventDefault()
+ if(!modal.open)modal.showModal()
+ $('#toast').textContent=''
+ modal.scrollTop=0
+}
+const roles=['内训师 · 陈知行','组织发展部 · 林然','部门负责人 · 赵珂','普通员工 · 张楠']
+const navs=[
+ {plan:'授课计划',course:'我的课程',ask:'培训需求',score:'我的教学得分'},
+ {review:'评审中心',plan:'培训计划',course:'全部课程',ask:'培训需求',score:'得分与积分榜'},
+ {plan:'部门培训进度',ask:'培训需求',score:'部门积分榜'},
+ {plan:'我的学习',ask:'培训需求',score:'我的积分'}]
+const kinds=['已达成','待评阅','待补训','待学习'],colors=['done','warn','late',''],tasks=['必读课件','现场实训','课程考试','实操作业']
+const people=[
+ ['张楠','设备部',2,'待学习'],['宋扬','设备部',3,'待评阅'],['王珂','生产部',1,'待补训'],['李玥','设备部',4,'已达成'],
+ ['赵芸','生产部',4,'已达成'],['陈果','设备部',4,'已达成'],['何川','生产部',0,'待学习'],['高欢','生产部',4,'已达成']
+].map(([name,dept,n,state],i)=>({name,dept,n,state,id:'00'+(201+i),job:'专业岗',i}))
+const plans=[],requests=[],files=[]
+const list=Array.from({length:108},(_,i)=>({code:'XN-'+String(i+1).padStart(3,'0'),title:['设备点检实训','用电安全基础','精益生产入门','工单填写规范'][i]||(i===100?'设备异常排查':(['安全操作','质量检查','设备管理','生产规范'][i%4]+' · 专题 '+(i+1))),teacher:i%3===1?'刘桐':'陈知行'}))
+let role=0,page='plan',tab=0,dep='',key='',state='',task='',openId=-1,draft,step,cur=0,query='',selectedDept='',userFind=''
+const reset=()=>{dep=key=state=task='';openId=-1}
+const scope=()=>people.filter(p=>role===2?p.dept==='设备部':role===3?p.i===0:true)
+const pct=(n,t)=>t?+(100*n/t).toFixed(2)+'%':'—'
+const selection=()=>scope().filter(p=>(!dep||dep===p.dept)&&(!key||[p.id,p.name].join(' ').includes(key.trim())))
+function taskInfo(p){
+ return [p.n>0?'已确认':'未阅读',p.n>=2?'出勤 · 2 小时':p.state==='待补训'?'缺席 · 待补训':'待登记',
+ p.n===4?(p.score??(90-p.i))+' 分 · 通过':p.score!=null?p.score+' 分 · 待补考':p.state==='待评阅'?'简答待评阅':p.n===2?'可参加':'前置未达',
+ p.n>=3?'已合格':'未提交']
+}
+function navigation(){
+ $('#area').textContent=['授课工作区','培训管理','设备部','学习工作区'][role]
+ $('nav').innerHTML=Object.entries(navs[role]).map(([k,v])=>btn(v,'nav:'+k,k===page?'current':'',k)).join('')
+ $('.crumb').textContent=$('#area').textContent+'　/　'+navs[role][page]
+ $('.avatar').textContent=roles[role].split(' · ')[1][0]
+}
+$('#role').innerHTML=choices(roles,roles[0])
+$('#role').onchange=e=>{role=e.target.selectedIndex;page=Object.keys(navs[role])[0];tab=0;reset();render()}
+function render(){
+ navigation()
+ if(page==='plan') planPage()
+ if(page==='review') reviewPage()
+ if(page==='course') coursePage()
+ if(page==='score') scorePage()
+ if(page==='ask') askPage()
+}
+function planPage(){
+ const extras=plans.filter(x=>role<2||x.approved&&(role===3?x.ids.includes(0):x.ids.some(i=>people[i].dept==='设备部')))
+ main.innerHTML=hero('设备点检实训 · 第一期',tag('执行中','done')+'　混合培训　 /　04.01 — 04.30　 /　授课人　陈知行',
+ (role===0?btn('新建计划','create','yellow','plus'):'')+btn('计划要求','rules','outline'))+
+ (extras.length?panel('<h3>新建计划</h3>'+extras.map((x,i)=>'<div class="bar"><strong class="wrap">'+esc(x.title)+'</strong>'+tag(x.approved?'已批准 · 待开课':'待评审',x.approved?'done':'warn')+btn('查看安排','see:'+plans.indexOf(x))+'</div>').join('')):'')+
+ (role===3?studentView():('<div id="numbers"></div><div class="card"><div class="tabs">'+['参训与达成','线下场次','课程资料'].map((s,i)=>btn(s,'tab:'+i,i===tab?'active':'')).join('')+'</div><div id="section"></div></div>'))
+ if(role!==3)drawTab()
+}
+function studentView(){
+ return panel('<div class="bar"><h2>张楠的学习任务</h2>'+tag('已完成 2 / 4')+'</div>'+details(people[0])+'<div class="note">下一步　参加点检考试，并提交实操作业。选看回放不影响本期达成。</div>'+btn('查看考试规则','exam'))+panel('<h2>我的线下参训记录</h2>设备点检实训　·　04.08　09:00–11:00　·　实训室 A　'+tag('已出勤 · 2 小时','done'))+materialList()
+}
+function numbers(){
+ const rows=tab===0?selection():scope(),total=rows.length,n=rows.filter(p=>p.n===4).length,a=rows.reduce((s,p)=>s+p.n,0),rate=pct(n,total)
+ $('#numbers').innerHTML='<div class="numbers"><div class="gauge"><div class="ring" style="--angle:'+(total?rate:'0%')+'"><span>'+rate+'</span></div><div><h3>人员达成率</h3><p class="muted">参训 '+total+' 人 · '+n+' 人达成</p><small>任务完成 '+a+'/'+total*4+' · '+pct(a,total*4)+'</small></div></div>'+
+ kinds.map((k,i)=>btn('<span><i class="dot '+colors[i]+'"></i>'+k+'</span><strong>'+rows.filter(p=>p.state===k).length+'</strong><small>'+['查看成果','讲师阅卷','跟进补训','提醒学员'][i]+'　→</small>','filter:'+i,'metric '+(tab===0&&state===k?'active':''))).join('')+'</div>'
+}
+function drawTab(){
+ numbers()
+ const el=$('#section')
+ if(tab===1){
+  el.innerHTML='<div class="pad"><div class="bar"><div><h2>现场点检操作　'+tag('已结束','neutral')+'</h2><p class="muted">04.08　09:00–11:00　 /　实训室 A　 /　陈知行</p></div>'+tag('计入必修')+'</div><p class="note">仅出勤且场次结束才计入线下学时，缺席保留原记录。补场与选看回放分别登记。</p></div>'+table(['姓名','部门','出勤','学时','下一步'],scope().map(p=>row('<span class="attend">'+p.name+'</span>',p.dept,taskInfo(p)[1],p.n>=2?'2 小时':'0 小时',role<2&&p.state==='待补训'?btn('补训安排','reschedule'):'—')).join(''))
+ }else if(tab===2)el.innerHTML='<div class="pad">'+materialList(false)+'</div>'
+ else{
+  el.innerHTML='<div class="row filters"><input id="kw" placeholder="搜索姓名或工号" aria-label="搜索姓名或工号" value="'+esc(key)+'">'+(role===2?'':'<select id="dept" aria-label="部门"><option value="">全部部门</option>'+choices(['设备部','生产部'],dep)+'</select>')+'<select id="state" aria-label="达成状态"><option value="">全部状态</option>'+choices([...kinds,'未达成'],state)+'</select><select id="task" aria-label="按未完成项筛选"><option value="">按未完成项筛选</option>'+choices(tasks,task)+'</select>'+btn('重置','reset')+'</div><div id="list"></div>'
+  $('#kw').oninput=e=>{key=e.target.value;openId=-1;numbers();roster()}
+  if($('#dept'))$('#dept').onchange=e=>{dep=e.target.value;openId=-1;numbers();roster()}
+  $('#state').onchange=e=>{state=e.target.value;openId=-1;numbers();roster()}
+  $('#task').onchange=e=>{task=e.target.value;openId=-1;roster()}
+  roster()
+ }
+}
+function doneAt(p,i){return p.n===4||i===0&&p.n>0||i===1&&p.n>=2||i===3&&p.n>=3}
+function details(p){
+ return '<div class="tasks">'+taskInfo(p).map((s,i)=>'<div class="tile"><b>'+tasks[i]+'</b><p>'+tag(s,doneAt(p,i)?'done':'warn')+'</p><small>'+['点检操作规范.pptx','04.08　实训室 A','通过线 80 分','点检记录表.xlsx'][i]+'</small></div>').join('')+'</div>'
+}
+function roster(){
+ const rows=selection().filter(p=>(!state||p.state===state||state==='未达成'&&p.n!==4)&&(!task||!doneAt(p,tasks.indexOf(task))))
+ const records=rows.map(p=>{
+  const idx=kinds.indexOf(p.state),expanded=p.i===openId
+  const action=role===2?'':idx===1?btn('阅卷','grade'):idx===2?btn('补训安排','reschedule'):idx===3?btn('提醒','remind:'+p.i):''
+  return '<tr class="'+(expanded?'focused':'')+'"><td>'+p.name+'　<small>'+p.id+'</small></td><td>'+p.dept+'</td><td><span class="progress"><i style="width:'+p.n*25+'%"></i></span>'+p.n+' / 4</td><td>'+tag(p.state,colors[idx])+'</td><td>'+['全部要求已完成','简答题待讲师评分','现场缺席，待补训',p.score!=null?'待补考':p.n?'待考试、交作业':'尚未开始'][idx]+'</td><td><div class="row">'+btn(expanded?'收起 ↑':'任务明细 ↓','open:'+p.i)+action+'</div></td></tr>'+(expanded?'<tr class="expanded"><td class="detail" colspan="6">'+details(p)+'</td></tr>':'')
+ }).join('')
+ $('#list').innerHTML=(records?table(['参训员工','部门','必修进度','达成状态','当前情况','操作'],records):'<div class="empty">没有匹配的员工。'+btn('清除全部条件','reset')+'</div>')+'<div class="bar footer"><small>命中 '+rows.length+' 人　/　范围内 '+selection().length+' 人</small><small>状态筛选只定位明细，人员达成按全部必修项判断。</small></div>'
+}
+function materialList(box=true){
+ const items=['课前 · 点检操作规范.pptx','现场 · 操作步骤.docx','实操 · 点检记录表.xlsx','回放 01 · 开机准备.mp4','回放 02 · 标准操作.mp4','回放 03 · 异常处理.mp4']
+ let html='<div class="bar"><h2>主题一　日常设备点检</h2>'+(role===0?btn('补充资料','upload','outline','up'):'')+'</div><div class="tiles">'+items.map((t,i)=>'<div class="tile bar">'+t+tag(i?'选看':'必读',i?'neutral':'')+'</div>').join('')+'</div><p class="note">3 段回放属于第一期，选看不改变已取得的成绩。更换必修内容需要创建新版。</p>'
+ return box?panel(html):html
+}
+function coursePage(){
+ const admin=role===1
+ main.innerHTML=hero(admin?'全部课程':'我的课程',admin?'按课程展开版本记录。历史版本仅供管理查看。':'从课程看整体学习情况，进入具体计划跟进每一位学员。',admin?'':btn('发起培训计划','create','yellow','plus'))+
+ panel('<div class="bar"><div><h2>设备点检实训　'+tag('当前 V2','done')+'</h2><small>XN-001　·　设备管理　·　陈知行</small></div>'+btn('查看本期学情 →','nav:plan','outline')+'</div>'+
+ '<div class="tasks" style="margin-top:18px">'+[['已开班','1 期'],['去重学员','8 人'],['必读确认','7 人'],['计划达成',pct(people.filter(p=>p.n===4).length,8)]].map(([k,v])=>'<div class="tile"><small>'+k+'</small><div class="num">'+v+'</div></div>').join('')+'</div>'+
+ (admin?'<details style="margin-top:18px"><summary>查看历史版本与变更原因</summary>'+table(['版本','变更','学习入口','历史记录'],row('V2 · 当前','更新点检要求','已授权人员','本期 8 人')+row('V1 · 已归档','首次发布','已关闭','上期 12 人 · 成绩已保留'))+'<p class="muted">历史版本仅用于归档。按原考核标准查询历史结果，员工只能进入当前获授权的课程。</p></details>':''))+
+ materialList()+panel('<h3>如何处理课程变化</h3><p>本期回放作为选看附件，评审通过后只对本班开放。调整必修内容、通过条件或考试前置时另建版本。切版前先处理在学、补考和路线依赖。</p>')
+}
+function scorePage(){
+ const admin=role===1
+ const score='<div class="card pad"><h2>教学评价　·　本季度</h2>'+table(['实际授课人','有效评价人数','覆盖率','星级均值','教学得分'],row('陈知行','15 人','75%','4.6 / 5',tag('92 分','done'))+(admin?row('刘桐','3 人','60%','—',tag('样本不足','neutral')):''))+'<p class="note">跨班次汇总。每份评价按实用性、清晰度和互动答疑取均值，最终均值乘以 20。少于 5 名独立评价人不参与排名。</p></div>'
+ const pts=scope().slice().sort((a,b)=>points(b)-points(a)), board=panel('<h2>学习积分榜　·　本月</h2>'+table(['名次','员工','部门','积分'],pts.map(p=>row(1+pts.filter(q=>points(q)>points(p)).length,p.name,p.dept,points(p))).join(''))+'<p class="muted">示例榜单包含其他课程的学习积分。同分并列，同一学习成果跨计划复用只记一次。</p>')
+ main.innerHTML=hero(navs[role].score,'学习积分与教学评价分别记录。')+(role===3?panel('<h2>张楠　·　本月学习积分</h2><strong class="num">35 分</strong><p>个人榜第 5 名　·　本期现场实训 +5　·　其他课程 +30</p>'):((role<2?score:'')+(role>0?board:'')))
+}
+function points(p){return [35,27,18,58,53,51,12,41][p.i]+(p.i===1&&p.n===4?5:0)}
+function askPage(){
+ const own=requests.filter(x=>role===1||x.role===role)
+ main.innerHTML=hero('培训需求','已有课程为指定人员加课，新课程可先报类别和能力缺口。',btn('提出需求','askNew','yellow','plus'))+
+ '<div class="tiles">'+panel('<h2>已有课程加课</h2>部门负责人选择课程、授权部门和指定人员，组织发展部审批通过后仅开通个人学习，不修改共享路线。')+panel('<h2>需要开发新课</h2>填写类别、受众和希望解决的问题。组织发展部查重、指派开发、跟踪课程交付和后续办班。')+'</div>'+
+ panel('<h2>处理进度</h2>'+own.map(x=>'<div class="tile"><div class="bar"><strong class="wrap">'+esc(x.title)+'</strong>'+tag(x.approved?'已立项 · 陈知行负责':'待受理',x.approved?'done':'warn')+'</div><p class="wrap">'+esc(x.info)+'</p><small>'+roles[x.role]+'</small>'+(role===1&&!x.approved?'　'+btn('指派陈知行开发','assign:'+requests.indexOf(x)):'')+'</div>').join('')+
+ '<div class="tile"><div class="bar"><b>设备点检异常处理</b>'+tag('已办结','done')+'</div><p class="muted">设备管理　→　受理并指派开发　→　设备点检实训 V2　→　第一期已开课</p></div>')
+}
+function reviewPage(){
+ const waiting=plans.filter(x=>!x.approved)
+ main.innerHTML=hero('计划评审','核对本期课程、授课人和参训名单。审批通过后才生成员工任务。')+
+ panel('<h2>待评审　'+waiting.length+'</h2>'+(waiting.length?waiting.map(x=>'<div class="tile bar"><div class="wrap"><strong>'+esc(x.title)+'</strong><p class="muted">陈知行提交 · '+x.courses.length+' 门课 · '+x.ids.length+' 人</p></div>'+btn('查看并评审','see:'+plans.indexOf(x),'btn')+'</div>').join(''):'<p class="muted">当前无待评审计划。切换到内训师视角，新建计划并送审，再回到这里查看。</p>'))+
+ panel('<h2>已通过</h2>'+plans.filter(x=>x.approved).map(x=>'<div class="bar"><b class="wrap">'+esc(x.title)+'</b>'+btn('查看安排','see:'+plans.indexOf(x))+'</div>').join('')+'<div class="bar"><b>设备点检实训 · 第一期</b>'+btn('查看执行情况','nav:plan')+'</div>')
+}
+function planSummary(x){
+ const ids=x.ids.filter(i=>scope().includes(people[i]))
+ return '<div class="tile"><h3 class="wrap">'+esc(x.title)+'</h3><p>'+esc(x.mode)+'　 /　 '+esc(x.date)+'　 /　 负责人 陈知行</p><p class="wrap">'+(x.mode==='线上'?'':esc(x.place))+'</p></div><h3 style="margin:15px 0 8px">本期课程 · '+x.courses.length+' 门</h3>'+x.courses.map(i=>'<p>'+list[i].code+'　'+list[i].title+'　<small>'+list[i].teacher+'</small></p>').join('')+
+ (role!==3?'<h3 style="margin:15px 0 8px">参训人员 · '+ids.length+' 人</h3>'+ids.map(i=>people[i].name).join('、'):'')+
+ '<div class="note">'+(role===3?'仅显示本人获准的课程。':('本次为全班统一安排，共 '+ids.length*x.courses.length+' 项课程任务。'))+'示例采用课程原有必修要求，截止前 72 小时开始提醒。</div>'
+}
+function wizard(){
+ const labels=['计划信息','搜索选课','拟定人员','预览送审']
+ let body='<div class="steps">'+labels.map((x,i)=>'<span class="'+(step===i?'active':'')+'">'+(i+1)+' '+x+'</span>').join('')+'</div>'
+ if(step===0)body+='<label class="field">计划名称<input id="name" required maxlength="56" value="'+esc(draft.title)+'"></label><div class="tiles"><label class="field">培训形式<select id="mode">'+choices(['混合','线上','线下'],draft.mode)+'</select></label><label class="field">培训日期<input type="date" id="date" required value="'+draft.date+'"></label></div><label class="field" id="placeLabel">线下场次地点<input id="place" required maxlength="60" value="'+esc(draft.place)+'"></label><div class="note">演示单日计划，负责人为陈知行。正式设计支持多天、多场次和分组。</div>'
+ if(step===1)body+='<label class="field">可排课程 · 共 108 门<input id="query" placeholder="搜索课名、编号或讲师，试试 XN-101" value="'+esc(query)+'"></label><div id="choices"></div>'
+ if(step===2)body+='<div class="row"><select id="selDept" aria-label="选人部门"><option value="">请选择部门</option>'+choices(['设备部','生产部'],selectedDept)+'</select><select aria-label="选人岗位"><option>专业岗</option></select><input id="find" placeholder="姓名或工号" value="'+esc(userFind)+'"></div><div id="choices"></div>'
+ if(step===3)body+=planSummary(draft)+'<p class="note notice">提交后进入组织发展部待办，批准前不向员工派课。</p>'
+ dialog('新建培训计划',body,(step?btn('上一步','back','outline'):'')+btn(step===3?'提交组织发展部':'下一步','next','btn'))
+ if(step===0){
+  const toggle=()=>{let online=$('#mode').value==='线上';$('#placeLabel').hidden=online;$('#placeLabel').style.display=online?'none':'block';$('#place').required=!online}
+  toggle();$('#mode').onchange=toggle
+ }
+ if(step===1){$('#query').oninput=e=>{query=e.target.value;cur=0;showChoices()};showChoices()}
+ if(step===2){$('#selDept').onchange=e=>{selectedDept=e.target.value;showChoices()};$('#find').oninput=e=>{userFind=e.target.value;showChoices()};showChoices()}
+}
+function showChoices(){
+ const course=step===1,selected=course?draft.courses:draft.ids
+ const rows=course?list.map((x,i)=>({i,text:x.code+'　'+x.title,extra:x.teacher})).filter(x=>(x.text+x.extra).toLowerCase().includes(query.trim().toLowerCase())):
+ people.filter(p=>p.dept===selectedDept&&(p.name+p.id).includes(userFind.trim())).map(p=>({i:p.i,text:p.name+'　'+p.id,extra:p.dept+' · 专业岗'}))
+ const size=6,visible=course?rows.slice(cur*size,(cur+1)*size):rows
+ $('#choices').innerHTML='<div class="checks">'+(visible.map(x=>'<label><input type="checkbox" value="'+x.i+'" '+(selected.includes(x.i)?'checked':'')+'>'+x.text+'<small>'+x.extra+'</small></label>').join('')||'<div class="empty">'+(!course&&!selectedDept?'先选部门，再勾选员工。':'没有匹配结果')+'</div>')+'</div>'+
+ (course?'<div class="bar"><small>共 '+rows.length+' 门　·　第 '+(rows.length?cur+1:0)+' / '+Math.ceil(rows.length/size)+' 页</small><div class="row">'+(cur?btn('上一页','prev'):'')+(rows.length>(cur+1)*size?btn('下一页','more'):'')+'</div></div>':'')+
+ '<div class="note">已选 '+selected.length+'　'+selected.map(i=>btn((course?list[i].code:people[i].name)+' ×','remove:'+i)).join('　')+'</div><p id="error" style="color:#a83d19"></p>'
+ document.querySelectorAll('#choices input').forEach(el=>el.onchange=()=>{toggleSelection(+el.value);showChoices()})
+}
+function toggleSelection(i){
+ const selected=step===1?draft.courses:draft.ids
+ const idx=selected.indexOf(i);if(idx<0)selected.push(i);else selected.splice(idx,1)
+}
+function next(){
+ if(step===0){
+  draft.title=$('#name').value.trim();draft.mode=$('#mode').value;draft.place=$('#place').value.trim();draft.date=$('#date').value
+  $('#name').value=draft.title;$('#place').value=draft.place
+  if(!modal.querySelector('form').reportValidity())return
+ }
+ if(step===1&&!draft.courses.length||step===2&&!draft.ids.length){$('#error').textContent='请至少选择一项';return}
+ if(step===3){plans.push(draft);modal.close();render();toast('已模拟送审。请切换到组织发展部查看。');return}
+ step++;wizard()
+}
+function upload(){
+ dialog('补充资料 · 本期选看','<p>设备点检实训　/　第一期　/　日常设备点检</p><div id="drop">'+icon('up')+'<strong>拖入多份课件，或选择本地文件</strong><input aria-label="选择课件" type="file" multiple accept=".doc,.docx,.xls,.xlsx,.ppt,.pptx,.pdf,.mp4,.webm,.txt"></div><div id="queue"></div><div class="note">仅模拟选择、校验扩展名和排序，不读取文件内容，不上传或保存。正式系统还会执行文件结构与权限校验。</div>',btn('完成预览','close','btn'))
+ const drop=$('#drop')
+ drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')}
+ drop.ondragleave=()=>drop.classList.remove('over')
+ drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');addFiles(e.dataTransfer.files)}
+ $('#drop input').onchange=e=>{addFiles(e.target.files);e.target.value=''}
+ queue()
+}
+function addFiles(batch){for(const f of batch)files.push(f.name);queue()}
+function queue(){
+ $('#queue').innerHTML=files.map((name,i)=>'<div class="bar tile"><span class="wrap">'+esc(name)+'</span><div class="row">'+tag(/\.(docx?|xlsx?|pptx?|pdf|mp4|webm|txt)$/i.test(name)?'待审核':'格式不支持','warn')+(i?btn('上移','up:'+i):'')+btn('移除','del:'+i)+'</div></div>').join('')
+}
+document.addEventListener('click',e=>{
+ const el=e.target.closest('[data-act]');if(!el)return
+ const [act,id]=el.dataset.act.split(':'),i=Number(id)
+ switch(act){
+ case 'guide':
+  dialog('怎样体验这份原型','<div class="tile"><b>01　找到待办</b><p>内训师点击“待评阅”，展开任务明细，模拟确认最后一道简答题的分数，观察人员达成率如何变化。</p></div><div class="tile"><b>02　试办第二期</b><p>新建计划，搜索 XN-101 选课，选择设备部的张楠并提交。切换到组织发展部评审，再切到普通员工检查已批准安排。</p></div><div class="tile"><b>03　比较不同身份</b><p>组织发展部的全部课程可查旧版，普通员工只看自己的任务。讲师在“我的课程”可拖入多个文件预览补充队列。</p></div><p class="note notice">所有人名、课程和数字均为虚构示例。原型不连接正式系统，不发送消息。刷新恢复初始数据。</p>');break
+ case 'nav':page=id;reset();tab=0;render();break
+ case 'close':modal.close();break
+ case 'rules':dialog('本期达成条件','<p>04.01—04.30　·　课程 V2　·　每人 4 项必修</p><div class="note">确认阅读课件、完成线下实训、考试达到 80 分、实操作业合格。3 段回放仅供复习。</div><p style="margin-top:12px">人员达成率按全部必修完成的人数计算。任务完成率按已完成的必修项数计算。教师待阅卷时，不催促学员重复交卷。</p>');break
+ case 'tab':if(tab!==i){tab=i;reset();drawTab()}break
+ case 'open':openId=openId===i?-1:i;roster();break
+ case 'filter':if(tab!==0)reset();tab=0;state=state===kinds[i]?'':kinds[i];openId=-1;task='';drawTab();break
+ case 'reset':reset();drawTab();break
+ case 'grade':
+  dialog('宋扬　·　简答题评阅','<p>客观题 40 分，第一道简答题已评 25 分，剩余 1 题。</p><div class="note">问题　点检发现设备异常，如何处理？<br>作答　按现场规程停止相关作业，报告负责人并登记异常，复核通过后恢复。</div><label class="field">本题评分（满分 30）<input id="mark" type="number" min="0" max="30" step="1" required value="25"></label><label class="field">评语<textarea>处理顺序清楚，可补充复核责任人。</textarea></label><div id="result" class="note"></div>',btn('确认模拟评分','saveGrade','btn'))
+  $('#mark').oninput=()=>{$('#result').textContent='合计 '+(65+Number($('#mark').value))+' 分 · '+(Number($('#mark').value)>=15?'通过':'未通过，需要补考')}
+  $('#mark').oninput();break
+ case 'saveGrade':{
+  if(!$('#mark').reportValidity())return
+  const p=people[1];p.score=65+Number($('#mark').value);p.n=p.score>=80?4:3;p.state=p.n===4?'已达成':'待学习'
+  modal.close();reset();drawTab();toast('宋扬已完成阅卷 · '+p.score+' 分 · '+(p.n===4?'已达成':'待补考'));break}
+ case 'reschedule':dialog('王珂　·　补训安排','<p>04.08 线下场次缺席。建议加入 04.22 的补训场次，补训审批通过并实际出勤后才能满足要求。</p><div class="note">保留原场缺席记录和 0 学时，选看回放不代替出勤。</div>');break
+ case 'remind':toast('提醒预览 · '+people[i].name+'，请于 04.30 前完成剩余任务。未发送。');break
+ case 'exam':dialog('正式考试须知','<p>确认全屏后开考，切出时遮题，计时继续。第 3 次有效离屏触发管理员复核，短暂失焦单独记录。</p><div class="note">这里只展示规则。普通网页不能锁定操作系统或其他设备。</div>');break
+ case 'create':
+  draft={title:'设备点检实训 · 第二期',mode:'混合',date:'2027-05-08',place:'实训室 B',ids:[],courses:[],approved:false};step=cur=0;selectedDept=query=userFind='';wizard();break
+ case 'next':next();break
+ case 'back':step--;wizard();break
+ case 'prev':cur--;showChoices();break
+ case 'more':cur++;showChoices();break
+ case 'remove':toggleSelection(i);showChoices();break
+ case 'see':dialog('计划安排',planSummary(plans[i]),role===1&&!plans[i].approved?btn('批准并下发','approve:'+i,'btn'):'');break
+ case 'approve':plans[i].approved=true;modal.close();render();toast('已模拟批准。入选学员现在可见本期计划。');break
+ case 'askNew':dialog('提出新课需求','<label class="field">类别或主题<input id="topic" maxlength="60" required placeholder="例如 设备故障诊断"></label><label class="field">受众、希望解决的问题及预期时间<textarea rows="4" maxlength="500" id="info" required></textarea></label><p class="note">新课需求无需已有课程编号和最终名单。受理后再决定是否开发。</p>',btn('提交需求','sendAsk','btn'));break
+ case 'sendAsk':
+  for(const s of ['#topic','#info'])$(s).value=$(s).value.trim()
+  if(!modal.querySelector('form').reportValidity())return
+  requests.unshift({title:$('#topic').value,info:$('#info').value,role,approved:false});modal.close();render();break
+ case 'assign':requests[i].approved=true;render();toast('已模拟指派开发，不会自动开通课程。');break
+ case 'upload':upload();break
+ case 'del':files.splice(i,1);queue();break
+ case 'up':[files[i-1],files[i]]=[files[i],files[i-1]];queue();break
+ }
+})
+render()
+</script>
+</body>
+</html>
