@@ -1,3 +1,4 @@
+import { batchRequest, validAssetType, fileFormat } from './demo-material-batches.js'
 // Local demonstration rules. Formal credentials, file inspection and authorization live in SSM.
 export function createDemoContent(context) {
   const {
@@ -72,12 +73,14 @@ export function createDemoContent(context) {
     const type = row.material_type
     const asset = row.asset_id ? s.files.find((file) => file.id === row.asset_id) : null
     const mime = asset?.content_type || ''
-    if (!['TEXT', 'PDF', 'PPT', 'LINK'].includes(type)) fail('资料类型不正确', 400)
+    if (!['TEXT', 'PDF', 'PPT', 'WORD', 'EXCEL', 'LINK'].includes(type)) fail('资料类型不正确', 400)
     if (row.asset_id && !asset) fail('附件不存在，请重新上传', 404)
     if (asset && !isAdmin && asset.owner_id !== me.id) fail('附件不属于当前用户', 403)
     if (type === 'TEXT' && !row.content.trim() && mime !== 'text/plain') {
       fail('文本资料需要正文或文本附件', 400)
     }
+    if (['WORD', 'EXCEL'].includes(type) && !validAssetType(asset, type))
+      fail('附件格式与所选资料类型不一致', 400)
     if (type === 'PDF' && mime !== 'application/pdf') fail('PDF资料需要上传PDF附件', 400)
     if (
       type === 'PPT' &&
@@ -141,6 +144,8 @@ export function createDemoContent(context) {
   }
   function dispatch(path, method, body) {
     let match
+    if (path.includes('/supplements') || path.endsWith('/material-batches'))
+      return handled(batchRequest(context, path, method, body))
     if (path === '/files' && method === 'POST') {
       if (!body.id || typeof body.name !== 'string') fail('附件元数据不完整', 400)
       const file = {
@@ -209,7 +214,8 @@ export function createDemoContent(context) {
       if (typeof body.title !== 'string' || !body.title.trim() || body.title.length > 200)
         fail('请填写资料标题', 400)
       const asset = body.assetId ? s.files.find((row) => row.id === body.assetId) : null
-      const inferred =
+      const office = asset && fileFormat(asset.name)[0]
+      const inferred = ['WORD', 'EXCEL'].includes(office) ? office :
         asset?.content_type === 'application/pdf'
           ? 'PDF'
           : asset?.content_type?.includes('powerpoint') ||

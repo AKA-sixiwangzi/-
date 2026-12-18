@@ -24,13 +24,13 @@ const { loading, error, reload } = useLoad(async () => {
     api('/exams'),
     api('/paths'),
   ])
-  info.value = r
+  info.value = {...r,courses:r.courses.filter(c=>c.status!=='ARCHIVED')}
   plans.value = p
   exams.value = e
   progress.value = {}
   learning.value = {}
   await Promise.all(
-    r.courses.slice(0, 3).map(async (c) => {
+    info.value.courses.slice(0, 3).map(async (c) => {
       try {
         const state = await api('/courses/' + c.id + '/learning-status')
         learning.value[c.id] = state

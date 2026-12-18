@@ -92,7 +92,7 @@ function normalizedScore(value) {
 function openCreate() {
   form.value = {
     title: '',
-    planId: null,
+    planId: options.value.plans[0]?.id || null,
     courseId: null,
     instructorId: session.me.roles.includes('INSTRUCTOR')
       ? session.me.user.id
@@ -116,6 +116,7 @@ async function create() {
       end - start > 86400000
     )
       throw new Error('请设置有效的起止时间，单场培训不超过24小时')
+    if (!form.value.planId) throw new Error('请先关联已发布的培训计划')
     await api('/offline-sessions', 'POST', {
       ...form.value,
       title: form.value.title.trim(),
@@ -175,12 +176,12 @@ function hours(value) {
   <div class="page-heading">
     <div>
       <p class="eyebrow">OFFLINE LEARNING</p>
-      <h1>线下培训</h1>
+      <h1>线下培训与出勤</h1>
       <p>记录面对面的交流、实践与成长，让线下参训同样有据可查。</p>
     </div>
-    <button v-if="canCreate" class="btn" :disabled="loading || !!error" @click="openCreate">
+    <div class="btn-row"><RouterLink :to="admin?'/manage/plans':canCreate?'/teaching/plans':'/plans'" class="btn white">返回培训计划</RouterLink><button v-if="canCreate" class="btn" :disabled="loading || !!error" @click="openCreate">
       <Icon name="plus" :size="16" />安排线下培训
-    </button>
+    </button></div>
   </div>
   <LoadState :loading="loading" :error="error" @retry="reload">
     <div class="offline-overview">
@@ -268,9 +269,9 @@ function hours(value) {
         <label class="field span-2"
           ><span>培训名称</span><input v-model="form.title" required maxlength="200" /></label
         ><label class="field"
-          ><span>关联培训计划（可选）</span
-          ><select v-model="form.planId">
-            <option :value="null">不关联计划</option>
+          ><span>关联培训计划</span
+          ><select required v-model="form.planId">
+            <option :value="null" disabled>请选择已发布计划</option>
             <option v-for="item in options.plans" :key="item.id" :value="item.id">
               {{ item.title }}
             </option>

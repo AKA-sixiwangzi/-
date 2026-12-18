@@ -1,0 +1,125 @@
+// Demo-only course development requests. The source courses and their enrollment
+// records remain the same objects used by the course classroom and review queue.
+const next = (rows) => Math.max(0, ...rows.map((r) => Number(r.id) || 0)) + 1
+const when = () => new Date().toISOString()
+function requireValue(test, message) {
+  if (!test) throw new Error(message)
+}
+function member(s, id, admin = false) {
+  const user = s.users.find((u) => u.id === id && u.active)
+  requireValue(user && (!admin || user.roles.includes('ADMIN')), '当前身份无法执行此操作')
+  return user
+}
+function notice(s, user_id, title, body) {
+  s.notifications.push({ id: next(s.notifications), user_id, title, body, created_at: when(), read_at: null })
+}
+function audit(s, actor_id, action, target, detail) {
+  s.audit.push({ id: next(s.audit), actor_id, action, target, detail, created_at: when() })
+}
+export function addNeed(s, actorId, form) {
+  member(s, actorId)
+  const { title, category, audience, goal, delivery, due } = form
+  requireValue([title,category,audience,goal].every((t) => t?.trim()), '请填写主题、类别、受众和学习目标')
+  const rows = (s.newCourseNeeds ||= [])
+  const row = { id: next(rows), title: title.trim(), category: category.trim(), audience: audience.trim(),
+    goal: goal.trim(), delivery, due, requester: actorId, created: when(), status: 'OPEN' }
+  rows.push(row)
+  s.users.filter((u) => u.active && u.roles.includes('ADMIN') && u.id !== actorId)
+    .forEach((u) => notice(s, u.id, '有新课程需求待受理', row.title))
+  audit(s, actorId, 'NEED_CREATE', row.id, row.title)
+  return row
+}
+export function processNeed(s, actorId, id, { action, assignee, target, note }) {
+  member(s, actorId, true)
+  const rows = s.newCourseNeeds || []
+  const row = rows.find((r) => r.id === id)
+  requireValue(row?.status === 'OPEN', '该需求已处理，请重新查看')
+  requireValue(row.requester !== actorId, '请另一位组织发展部人员受理本人的需求')
+  requireValue(note?.trim(), '请填写处理说明')
+  let message
+  if (action === 'ASSIGN') {
+    const author = member(s, assignee)
+    const draft = {
+      id: next(s.courses), owner_id: assignee, title: row.title, category: row.category,
+      description: row.goal, status: 'DRAFT', tone: 'craft', need_id: id,
+    }
+    s.courses.push(draft)
+    row.course = draft.id
+    message = '已交由' + author.display_name + '开发'
+    notice(s, assignee, '课程开发已指派', row.title + '，请在我的课程创作中编辑草稿。' + note)
+  } else if (action === 'MERGE') {
+    const destination = rows.find((n) => n.id === target)
+    requireValue(destination && target !== id && ['OPEN', 'ASSIGN'].includes(destination.status),
+      '请选择另一条未合并的在办需求')
+    requireValue(!rows.some((n) => n.target === id), '已归并其他申请的主需求不能再次合并')
+    row.target = target
+    message = '已合并至需求 #' + target
+  } else {
+    requireValue(action === 'REJECT', '请选择处理方式')
+    message = '已驳回'
+  }
+  Object.assign(row, { status: action, reviewer: actorId, reviewed: when(), note: note.trim() })
+  for (const n of rows.filter((r) => r === row || r.target === id)) {
+    notice(s, n.requester, '新课需求处理进度', n.title + ' · ' + message + '。' + note)
+  }
+  audit(s, actorId, 'NEED_' + action, id, message + '。' + note)
+}
+
+// A read-only prior edition for the seeded safety course. It has no playable ID.
+export const sampleEdition = {
+  revision: 1, title: '安全作业入门', category: '安全生产', owner_id: 8,
+  description: '原版涵盖操作前检查及个人防护，后续版本增加规范操作与异常报告。',
+  reason: '安全操作规范更新', status: 'ARCHIVED', example: true,
+  materials: [{ title: '操作前检查清单', material_type: 'TEXT', content: '核对设备状态、劳动防护用品和当日作业安排。' }],
+  lessons: [{title:'操作前检查', duration_seconds: 30}],
+  students: [{ user_id: 7, completed: true }, { user_id: 9, completed: true }, { user_id: 10, completed: false }],
+}
+export const revision = (c) => c.revision || (c.id === 1 ? 2 : 1)
+export const family = (c) => c.family_id || c.id
+export function blockers(s, id) {
+  const items = []
+  if (s.enrollments.some((e) => e.course_id === id && !e.completed)) items.push('在读学员')
+  if (s.plans.some((p) => p.status !== 'CLOSED' && p.courseIds?.includes(id))) items.push('培训计划')
+  if (s.paths.some((p) => p.stages.some((stage) => stage.courseIds?.includes(id)))) items.push('成长路线')
+  if (s.planReviews?.some((p) => p.status === '待评审' && p.courseIds?.includes(id))) items.push('待评审计划')
+  if (s.supplements?.some((item) => item.status === 'PENDING' && item.course_id === id)) items.push('待审核资料')
+  if (s.exams.some((e) => e.courseIds?.includes(id))) items.push('关联考试')
+  if (s.assignments.some((a) => a.course_id === id)) items.push('关联作业')
+  if (s.learningRequests?.some((r) => r.status === 'PENDING' && r.course_ids?.includes(id))) items.push('待审加课')
+  return items
+}
+export function newRevision(s, actorId, id, text) {
+  member(s, actorId, true)
+  const original = s.courses.find((c) => c.id === id)
+  requireValue(original?.status === 'PUBLISHED', '仅能修订当前发布版')
+  member(s, original.owner_id)
+  requireValue(!s.courses.some((c) => c.revises === id && c.status !== 'ARCHIVED'), '已有修订稿，请勿重复创建')
+  requireValue(text?.trim(), '请写明修改原因')
+  const draft = { ...original, id: next(s.courses), family_id: family(original), revises: id,
+    revision: revision(original) + 1, change_note: text.trim(), review_note: null,
+    revision_actor: actorId, status: 'DRAFT' }
+  s.courses.push(draft)
+  for (const records of [s.materials, s.lessons]) {
+    let n = next(records)
+    for (const item of records.filter((entry) => entry.course_id === id)) {
+      records.push({ ...item, sample_id: item.sample_id ?? item.id, course_id: draft.id, id: n++ })
+    }
+  }
+  notice(s, draft.owner_id, '课程修订稿已生成', draft.title + ' · ' + draft.change_note + '，请在我的课程创作中编辑并送审。')
+  audit(s, actorId, 'REVISION_CREATE', draft.id, draft.change_note)
+  return draft
+}
+export function approveRevision(s, draft, actor) {
+  member(s, actor.id, true)
+  const original = s.courses.find((c) => c.id === draft.revises)
+  requireValue(original?.status === 'PUBLISHED' && draft.status === 'PENDING' &&
+    family(original) === family(draft) && original.owner_id === draft.owner_id, '原版状态已改变，暂不能切换版本')
+  requireValue(draft.owner_id !== actor.id, '不能审核自己创建的课程')
+  const holds = blockers(s, original.id)
+  requireValue(!holds.length, '暂缓切换，原版仍关联' + holds.join('、') + '。请先处理相关安排。')
+  original.status = 'ARCHIVED'
+  original.archived_at = when()
+  original.replaced_by = draft.id
+  draft.published_at = when()
+  audit(s, actor.id, 'REVISION_SWITCH', draft.id, '原课 #' + original.id + ' 已归档。' + draft.change_note)
+}

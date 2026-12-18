@@ -1,6 +1,6 @@
 <script setup>
 import { ref } from 'vue'
-import { api, perform, ui } from '../lib/api.js'
+import { api, perform, ui, session } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
@@ -29,7 +29,7 @@ async function open(c) {
   <div class="page-heading">
     <div>
       <p class="eyebrow">INSTRUCTOR WORKSPACE</p>
-      <h1>授课工作台</h1>
+      <h1>{{session.mode==='demo'?'我的课程 · 授课工作台':'授课工作台'}}</h1>
       <p>关注每一位学员的进展，让好内容带来真实成长。</p>
     </div>
     <div class="btn-row">

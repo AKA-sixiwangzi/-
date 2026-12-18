@@ -94,13 +94,14 @@ export function createDemoPlans(context) {
       const user = s.users.find((value) => value.id === userId)
       if (!user?.active) return false
       return (
-        row.courseIds.some((id) => !done(userId, id)) ||
+        (row.mode !== '线下' && row.courseIds.some((id) => !done(userId, id))) ||
+        (row.requiredSessionId && !s.offlineAttendance.some(r=>r.session_id===row.requiredSessionId && r.user_id===userId && r.status==='PRESENT')) ||
         examResults(row, null, userId).some(
           (exam) => !exam.passed && exam.status !== 'PENDING_GRADE',
         ) ||
-        row.courseIds.some((id) =>
+        (!s.academyReady && row.courseIds.some((id) =>
           assignmentResults(id, userId).some((assignment) => assignment.status === 'NOT_SUBMITTED'),
-        )
+        ))
       )
     })
   const pendingGrade = (row) =>
@@ -158,7 +159,7 @@ export function createDemoPlans(context) {
           'LEARNER_' + kind,
           String(bucket),
           title,
-          row.title + '；截止：' + row.due_at + '。请完成课程、考试和作业。',
+          row.title + '；截止：' + row.due_at + '。请查看本期计划，完成待办任务。',
         )
       if (activeResponsible && (users.length || grade))
         sent += notifyOnce(
@@ -173,6 +174,7 @@ export function createDemoPlans(context) {
     if (activeResponsible && row.push_results !== false) {
       const states = row.userIds.map((userId) => ({
         user_id: userId,
+        attendance: row.requiredSessionId ? s.offlineAttendance.find(r=>r.session_id===row.requiredSessionId && r.user_id===userId)?.status : undefined,
         exams: examResults(row, null, userId),
         courses: row.courseIds.map((id) => ({
           course_id: id,

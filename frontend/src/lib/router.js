@@ -21,9 +21,23 @@ import Login from '../views/Login.vue'
 import LearningRequests from '../views/LearningRequests.vue'
 import OfflineTraining from '../views/OfflineTraining.vue'
 import TeachingPlans from '../views/TeachingPlans.vue'
+import Portal from '../views/Portal.vue'
+import Needs from '../views/Needs.vue'
+import Archive from '../views/Archive.vue'
+import AcademyScores from '../views/AcademyScores.vue'
+import { h } from 'vue'
+function campus(review,original) {
+  return { render() { return h(session.mode==='demo'?review:original) } }
+}
 const routes = [
-  { path: '/', component: Home, meta: { title: '学习工作台' } },
-  { path: '/courses', component: Courses, meta: { title: '课程中心' } },
+  { path: '/dashboard', component: Home, meta: {title:'学习工作台', review:true} },
+  { path: '/study', component: Portal, meta: {title:'我的学习', review:true} },
+  { path: '/intro/:id', component: Portal, meta: {title:'课程介绍', review:true} },
+  { path: '/scores', component: AcademyScores, meta: {title:'学习积分与讲师评价', review:true} },
+  { path: '/archive', component: Archive, meta: {title:'全部课程与版本', roles:['ADMIN'], review:true} },
+  { path: '/needs', component: Needs, meta: {title:'新课需求', review:true} },
+  { path: '/', component: campus(Portal,Home), meta: { title: '学习工作台' } },
+  { path: '/courses', component: campus(Portal,Courses), meta: { title: '课程中心' } },
   { path: '/courses/:id', component: Player, meta: { title: '课程学习' } },
   { path: '/paths', component: Paths, meta: { title: '我的成长路线' } },
   { path: '/plans', component: Plans, meta: { title: '培训计划' } },
@@ -78,6 +92,7 @@ router.beforeEach(async (to) => {
   if (to.path === '/login') return session.me ? (session.me.user?.must_change_password ? '/settings' : '/') : true
   if (!session.me) return '/login'
   if (session.mode === 'api' && session.me.user?.must_change_password && to.path !== '/settings') return '/settings'
+  if (to.meta.review && session.mode!=='demo') return '/'
   if (to.meta.roles && !to.meta.roles.some((r) => session.me.roles.includes(r))) {
     toast('当前身份无权访问该工作区', 'error')
     return '/'

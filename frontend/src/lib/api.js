@@ -18,7 +18,7 @@ export const safeStorage = {
     }
   },
 }
-export const demo = createDemo(safeStorage)
+export const demo = createDemo(safeStorage, () => Date.now(), true)
 const tokenStorage = {
   getItem(k) {
     try {
@@ -43,11 +43,11 @@ const tokenStorage = {
   },
 }
 export const session = reactive({
-  mode: location.protocol === 'file:' ? 'demo' : safeStorage.getItem('xuri-mode') || 'demo',
-  demoId: Number(safeStorage.getItem('xuri-user')) || 7,
+  mode: location.protocol === 'file:' ? 'demo' : safeStorage.getItem('xuri-review-mode') || 'demo',
+  demoId: Number(safeStorage.getItem('xuri-review-user')) || 7,
   me: null,
-  token: tokenStorage.getItem('xuri-token') || '',
-  apiBase: safeStorage.getItem('xuri-api-base') || '/api',
+  token: tokenStorage.getItem('xuri-review-token') || '',
+  apiBase: safeStorage.getItem('xuri-review-api-base') || '/api',
 })
 export const ui = reactive({ toasts: [], busy: 0 })
 export function toast(message, type = 'success') {
@@ -101,7 +101,7 @@ export async function api(path, method = 'GET', body) {
     if (response.status === 401) {
       session.me = null
       session.token = ''
-      tokenStorage.removeItem('xuri-token')
+      tokenStorage.removeItem('xuri-review-token')
     }
     const e = new Error(data?.message || `请求失败 (${response.status})`)
     e.status = response.status
@@ -120,7 +120,7 @@ export async function loadMe() {
 export async function login(username, password) {
   const r = await api('/auth/login', 'POST', { username, password })
   session.token = r.token
-  tokenStorage.setItem('xuri-token', r.token)
+  tokenStorage.setItem('xuri-review-token', r.token)
   await loadMe()
 }
 export async function logout() {
@@ -130,7 +130,7 @@ export async function logout() {
   } finally {
     session.token = ''
     session.me = null
-    tokenStorage.removeItem('xuri-token')
+    tokenStorage.removeItem('xuri-review-token')
   }
 }
 export async function changeMode(mode) {
@@ -138,12 +138,12 @@ export async function changeMode(mode) {
     throw new Error('离线文件仅支持演示；请使用HTTP服务运行后端模式')
   await logout()
   session.mode = mode
-  safeStorage.setItem('xuri-mode', mode)
+  safeStorage.setItem('xuri-review-mode', mode)
   await loadMe()
 }
 export async function switchDemo(id) {
   session.demoId = Number(id)
-  safeStorage.setItem('xuri-user', id)
+  safeStorage.setItem('xuri-review-user', id)
   await loadMe()
 }
 const temporaryFiles = new Map()
@@ -151,6 +151,10 @@ function fileType(file) {
   const extension = file.name.split('.').at(-1).toLowerCase()
   return (
     {
+      doc: 'application/msword',
+      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      xls: 'application/vnd.ms-excel',
+      xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       pdf: 'application/pdf',
       ppt: 'application/vnd.ms-powerpoint',
       pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',

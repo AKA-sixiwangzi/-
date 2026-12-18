@@ -1,4 +1,6 @@
 <script setup>
+import PlanReview from '../components/PlanReview.vue'
+import PlanRoster from '../components/PlanRoster.vue'
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, perform, ui, session } from '../lib/api.js'
@@ -70,11 +72,12 @@ async function remind() {
   <div class="page-heading">
     <div>
       <p class="eyebrow">TRAINING PLAN FOLLOW-UP</p>
-      <h1>计划跟进看板</h1>
+      <h1>授课计划与跟进看板</h1>
       <p>按培训计划、参训人员和课程，查看教学任务与培训结果。</p>
     </div>
-    <button class="btn white" @click="reload"><Icon name="refresh" :size="16" />刷新</button>
+    <div class="btn-row"><RouterLink to="/offline-training" class="btn white">线下场次与出勤</RouterLink><button class="btn white" @click="reload"><Icon name="refresh" :size="16" />刷新</button></div>
   </div>
+  <PlanReview v-if="session.mode==='demo' && session.me.roles.includes('INSTRUCTOR') && !session.me.roles.includes('ADMIN')" />
   <p class="notice">
     计划负责人可查看整项计划；内训师查看自己课程的参训情况。成绩中的“待人工阅卷”和“待评价”会单独显示。
   </p>
@@ -142,6 +145,8 @@ async function remind() {
           ><strong>{{ selectedPlan?.pending_grade ?? 0 }}<span>项</span></strong>
         </article>
       </div>
+      <PlanRoster v-if="session.mode==='demo'" :detail="detail" :key="detail.plan.id"/>
+      <details :open="session.mode!=='demo'"><summary style="cursor:pointer;font-weight:600;margin-bottom:18px;color:#003f98">按课程查看资料、考试和作业</summary>
       <div class="panel follow-filter">
         <label class="field"
           ><span>按参训人员查看</span
@@ -283,7 +288,7 @@ async function remind() {
           <p v-else class="caption">暂无该员工的考试任务。</p>
         </article>
       </section>
-      <section class="panel follow-course">
+      </details><section class="panel follow-course">
         <header class="panel-head">
           <div>
             <p class="eyebrow">OFFLINE TRAINING</p>

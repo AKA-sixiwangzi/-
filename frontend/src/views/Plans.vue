@@ -1,4 +1,5 @@
 <script setup>
+import PlanReview from '../components/PlanReview.vue'
 import { ref, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, perform, ui, session } from '../lib/api.js'
@@ -17,6 +18,9 @@ const route = useRoute(),
   courses = ref([]),
   users = ref([]),
   exams = ref([]),
+  courseSearch = ref(''),
+  userSearch = ref(''),
+  events = ref([]),
   ruleTarget = ref(null),
   rules = ref({}),
   form = ref({
@@ -33,6 +37,7 @@ const route = useRoute(),
   })
 const { loading, error, reload } = useLoad(async () => {
   rows.value = await api('/plans')
+  events.value = await api('/offline-sessions')
   if (manage.value) {
     ;[courses.value, users.value] = await Promise.all([api('/courses'), api('/admin/users')])
     exams.value = await api('/teaching/exams')
@@ -86,10 +91,11 @@ async function create() {
       <h1>{{ manage ? '培训计划管理' : '培训计划' }}</h1>
       <p>看清培训目标、截止时间和需要完成的每一项任务。</p>
     </div>
-    <button v-if="manage" class="btn" @click="dialog = true">
+    <div class="btn-row"><RouterLink class="btn white" to="/offline-training">线下场次与出勤</RouterLink><button v-if="manage" class="btn" @click="dialog = true">
       <Icon name="plus" :size="17" />新建培训计划
-    </button>
+    </button></div>
   </div>
+  <PlanReview v-if="manage && session.mode==='demo'" admin @refresh="reload"/>
   <LoadState :loading="loading" :error="error" @retry="reload"
     ><div v-if="rows.length" class="table-wrap">
       <table>
@@ -107,6 +113,7 @@ async function create() {
           <tr v-for="p in rows" :key="p.id">
             <td>
               <strong>{{ p.title }}</strong>
+              <small class="plan-rule-summary">{{p.mode || (events.some(e=>e.plan_id===p.id)?'混合':'线上')}} · {{events.filter(e=>e.plan_id===p.id).length}} 场线下培训</small>
             </td>
             <td>{{ dateText(p.start_at) }}</td>
             <td>{{ dateText(p.due_at) }}</td>
@@ -168,6 +175,13 @@ async function create() {
     ><p class="notice">
       截止：{{ dateText(detail.plan.due_at) }} · 下方展示当前账号的课程与考试状态。
     </p>
+    <template v-if="events.some(e=>e.plan_id===detail.plan.id)">
+      <h3>本期线下场次</h3>
+      <div class="task-row" v-for="e in events.filter(x=>x.plan_id===detail.plan.id)" :key="e.id">
+        <Icon name="calendar" :size="19" /><div>{{e.title}}<small>{{dateText(e.start_at)}} · {{e.location}}</small></div>
+        <RouterLink :to="'/offline-training?session='+e.id" class="text-link">查看登记</RouterLink>
+      </div>
+    </template>
     <h3>课程任务</h3>
     <div class="task-row" v-for="c in detail.progress" :key="c.id">
       <Icon :name="c.completed ? 'success' : 'book'" :size="19" />
@@ -199,17 +213,19 @@ async function create() {
           ><span>截止时间</span><input type="datetime-local" v-model="form.dueAt" required
         /></label>
         <div class="field span-2">
-          <span>培训课程</span>
+          <span>培训课程 · 已选 {{form.courseIds.length}} 门</span>
+          <input v-model="courseSearch" placeholder="搜索课程名称、编号或分类" aria-label="搜索培训课程" />
           <div class="check-list">
-            <label v-for="c in courses" :key="c.id"
+            <label v-for="c in courses.filter(x=>[x.title,x.category,'XN-'+String(x.id).padStart(3,'0')].join(' ').toLowerCase().includes(courseSearch.trim().toLowerCase()))" :key="c.id"
               ><input type="checkbox" v-model="form.courseIds" :value="c.id" />{{ c.title }}</label
             >
           </div>
         </div>
         <div class="field span-2">
-          <span>参加员工（固定名单）</span>
+          <span>参加员工（固定名单） · 已选 {{form.userIds.length}} 人</span>
+          <input v-model="userSearch" placeholder="搜索姓名或工号" aria-label="搜索参加员工" />
           <div class="check-list">
-            <label v-for="u in users.filter((x) => x.active)" :key="u.id"
+            <label v-for="u in users.filter((x) => x.active && [x.display_name,x.employee_no,x.username].join(' ').includes(userSearch.trim()))" :key="u.id"
               ><input type="checkbox" v-model="form.userIds" :value="u.id" />{{
                 u.display_name
               }}</label
@@ -313,6 +329,7 @@ async function create() {
   >
 </template>
 <style scoped>
+.check-list input[type=checkbox]{width:auto;flex:0 0 auto}.check-list{max-height:220px;overflow:auto}
 .plan-rule-summary {
   display: block;
   font-size: 10px;

@@ -1,25 +1,33 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { useRoute, onBeforeRouteLeave } from 'vue-router'
 import { api, perform, toast, ui } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import LoadState from '../components/LoadState.vue'
 import Status from '../components/Status.vue'
-const id = useRoute().params.id,
-  router = useRouter(),
+const route = useRoute(),
+  id = route.params.id,
   data = ref(null),
   answers = ref({}),
   saveStatus = ref('答案修改后自动保存'),
   now = ref(Date.now()),
   confirm = ref(false),
-  leaving = false
+  focusMode = ref(route.query.focus === '1'),
+  away = ref(false),
+  softBlur = ref(false),
+  interruptions = ref(0),
+  eventWarning = ref(''),
+  needFallback = ref(false)
 let timer,
   saving = Promise.resolve(),
-  pendingError = ''
+  failed = new Set()
 const { loading, error, reload } = useLoad(async () => {
   data.value = await api('/attempts/' + id)
+  interruptions.value = (data.value.attempt.events || []).filter((e) => e.type === 'BLUR').length
+  away.value = (focusMode.value && !document.fullscreenElement) || data.value.attempt.events?.at(-1)?.type === 'BLUR'
+  if (document.hidden) leaveExam()
   data.value.answers.forEach((a) => {
     const q = data.value.questions.find((q) => q.id === a.paper_question_id)
     answers.value[a.paper_question_id] =
@@ -43,9 +51,10 @@ function save(q) {
     try {
       await api('/attempts/' + id + '/answers', 'PUT', { questionId: q.id, answer: value })
       saveStatus.value = '答案已保存'
-      pendingError = ''
+      failed.delete(q.id)
+      if (failed.size) saveStatus.value = '有答案保存失败，请重新修改对应题目'
     } catch (e) {
-      pendingError = e.message
+      failed.add(q.id)
       saveStatus.value = '保存失败：' + e.message
       toast('答案未保存，请修改后重试或检查网络。', 'error')
     }
@@ -54,7 +63,7 @@ function save(q) {
 async function submit() {
   await perform(async () => {
     await saving
-    if (pendingError) throw new Error('还有未保存的答案，请先重试保存。')
+    if (failed.size) throw new Error('还有未保存的答案，请先重试保存。')
     data.value = await api('/attempts/' + id + '/submit', 'POST')
     confirm.value = false
   }, '已交卷，成绩以最终阅卷结果为准')
@@ -63,31 +72,89 @@ async function tick() {
   now.value = Date.now()
   if (data.value && active.value && left.value === 0) {
     try {
+      await saving
       data.value = await api('/attempts/' + id + '/submit', 'POST')
     } catch (e) {
       saveStatus.value = '到时交卷同步中：' + e.message
     }
   }
 }
-function blur() {
-  if (active.value)
-    void api('/attempts/' + id + '/events', 'POST', {
-      event: document.hidden ? 'BLUR' : 'FOCUS',
-    }).catch(() => {})
+const covered = computed(() => active.value && (away.value || softBlur.value))
+async function report(event) {
+  try {
+    await api('/attempts/' + id + '/events', 'POST', { event })
+  } catch {
+    eventWarning.value = '离屏事件未能同步，请检查网络并告知监考人。'
+  }
 }
+function leaveExam() {
+  if (!active.value || away.value) return
+  away.value = true
+  confirm.value = false
+  interruptions.value++
+  void report('BLUR')
+}
+function visibility() {
+  if (document.hidden) leaveExam()
+}
+function screenChange() {
+  if (focusMode.value && !document.fullscreenElement) leaveExam()
+}
+// A browser prompt or the input method can blur the window. Mask the questions
+// without counting it until the document hides or the full-screen session ends.
+function windowBlur() {
+  softBlur.value = true
+}
+function windowFocus() {
+  softBlur.value = false
+}
+async function resume() {
+  if (focusMode.value && !document.fullscreenElement) {
+    try {
+      await document.documentElement.requestFullscreen()
+    } catch {
+      needFallback.value = true
+      return
+    }
+  }
+  if (document.hidden || !active.value) return
+  away.value = false
+  softBlur.value = false
+  needFallback.value = false
+  void report('FOCUS')
+}
+function exitExamScreen() {
+  if (focusMode.value && document.fullscreenElement) {
+    void document.exitFullscreen().catch(() => {})
+  }
+}
+watch(active, (value) => {
+  if (!value) {
+    confirm.value = false
+    exitExamScreen()
+  }
+})
 onMounted(() => {
   timer = setInterval(tick, 1000)
-  document.addEventListener('visibilitychange', blur)
+  document.addEventListener('visibilitychange', visibility)
+  document.addEventListener('fullscreenchange', screenChange)
+  window.addEventListener('blur', windowBlur)
+  window.addEventListener('focus', windowFocus)
 })
 onUnmounted(() => {
   clearInterval(timer)
-  document.removeEventListener('visibilitychange', blur)
+  document.removeEventListener('visibilitychange', visibility)
+  document.removeEventListener('fullscreenchange', screenChange)
+  window.removeEventListener('blur', windowBlur)
+  window.removeEventListener('focus', windowFocus)
+  exitExamScreen()
 })
 onBeforeRouteLeave(
   () => !active.value || window.confirm('考试计时不会停止。确定离开吗？未成功保存的答案可能丢失。'),
 )
 </script>
 <template>
+  <div v-if="active && focusMode" class="exam-focus" />
   <LoadState :loading="loading" :error="error" @retry="reload"
     ><template v-if="data"
       ><div class="page-heading">
@@ -136,7 +203,24 @@ onBeforeRouteLeave(
           <RouterLink to="/exams" class="btn outline">返回考试中心</RouterLink>
         </div>
       </div>
-      <div v-for="(q, i) in data.questions" :key="q.id" class="question-block section-spacer">
+      <p v-if="active && eventWarning" class="notice error">{{ eventWarning }}</p>
+      <p v-if="active && interruptions && !covered" class="notice gold">本次作答已记录 {{ interruptions }} 次离屏。第 3 次提醒管理员核实。</p>
+      <Teleport to="body">
+        <div v-if="covered" class="exam-shield" role="alertdialog" aria-modal="true" aria-label="试题已遮挡">
+          <section class="panel">
+            <Icon name="shield" :size="38" />
+            <h2>试题已遮挡</h2>
+            <p>计时继续，剩余 {{ clock }}</p>
+            <p v-if="away">本次作答记录 {{ interruptions }} 次离屏。{{ interruptions >= 3 ? '请配合监考人员复核。' : '第 3 次将提醒管理员核实。' }}</p>
+            <p v-else>请回到考试窗口继续作答。短暂失焦不计次。</p>
+            <p v-if="eventWarning">{{ eventWarning }}</p>
+            <button v-if="away" class="btn" @click="resume">{{ focusMode ? '恢复全屏并继续' : '返回试卷' }}</button>
+            <button v-else class="btn" @click="windowFocus">继续答题</button>
+            <button v-if="needFallback" class="text-link" @click="focusMode = false; resume()">无法启用全屏，切换普通答题模式</button>
+          </section>
+        </div>
+      </Teleport>
+      <div v-for="(q, i) in data.questions" v-show="!covered" :key="q.id" class="question-block section-spacer">
         <div class="inline-meta">
           <span>第 {{ i + 1 }} 题</span
           ><span>{{
@@ -158,7 +242,7 @@ onBeforeRouteLeave(
           maxlength="4000"
           class="full-input"
           placeholder="请填写你的答案"
-          @change="save(q)"
+          @input="save(q)"
         /><label v-else v-for="(text, key) in q.options" :key="key" class="answer-option"
           ><input
             v-if="q.type === 'MULTIPLE'"
@@ -195,6 +279,35 @@ onBeforeRouteLeave(
   >
 </template>
 <style scoped>
+.exam-shield {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  background: #00274c;
+  overflow: auto;
+  padding: 16px;
+}
+.exam-shield section {
+  display: grid;
+  gap: 16px;
+  text-align: center;
+  max-width: 440px;
+  justify-items: center;
+  color: #003f98;
+  font-size: 14px;
+  line-height: 1.7;
+}
+:global(body:has(.exam-focus) .sidebar),
+:global(body:has(.exam-focus) .topbar) {
+  display: none;
+}
+:global(body:has(.exam-focus) .main-shell) {
+  margin-left: 0;
+  width: 100%;
+}
+
 .full-input {
   width: 100%;
 }

@@ -1,3 +1,5 @@
+import { approveRevision } from './academy-catalog.js'
+import { enrichAcademy } from './electives.js'
 import { seed } from './seed.js'
 import { coverage, credit, sameChoices } from './rules.js'
 import { POSITION_TYPES, ROLE_LABELS } from './organization.js'
@@ -8,11 +10,12 @@ import {
   departmentScopeView,
   userMatchesDepartmentScope,
 } from './department-scope.js'
-export const DEMO_KEY = 'xuri-demo-v1'
-export function createDemo(storage, now = () => Date.now()) {
+export const DEMO_KEY = 'xuri-mooc-review-v2'
+export function createDemo(storage, now = () => Date.now(), academy = false) {
+  const fresh = () => academy ? enrichAcademy(seed()) : seed()
   const read = () => {
     try {
-      const state = JSON.parse(storage.getItem(DEMO_KEY)) || seed()
+      const state = JSON.parse(storage.getItem(DEMO_KEY)) || fresh()
       state.learningRequests ||= []
       state.materialAcknowledgements ||= []
       state.offlineSessions ||= []
@@ -93,7 +96,7 @@ export function createDemo(storage, now = () => Date.now()) {
       }
       return state
     } catch {
-      return seed()
+      return fresh()
     }
   }
   const save = (s) => storage.setItem(DEMO_KEY, JSON.stringify(s))
@@ -263,11 +266,12 @@ export function createDemo(storage, now = () => Date.now()) {
       stage.courseIds.length > 0 &&
       stage.courseIds.every((c) => done(u, c)) &&
       examsFor(stage.id, u).every((e) => e.passed)
-    const warning = (type, c, session, evidence) => {
+    const warning = (type, c, session, evidence, attemptId) => {
       const old = s.warnings.find(
         (w) =>
           w.user_id === me.id &&
           w.type === type &&
+          w.attempt_id === attemptId &&
           w.status !== 'CLOSED' &&
           now() - Date.parse(w.created_at) < 300000,
       )
@@ -281,6 +285,7 @@ export function createDemo(storage, now = () => Date.now()) {
         user_id: me.id,
         course_id: c,
         session_id: session,
+        attempt_id: attemptId,
         type,
         severity: 'HIGH',
         status: 'OPEN',
@@ -473,6 +478,14 @@ export function createDemo(storage, now = () => Date.now()) {
       grantTargets(targets.users, targets.courses, reason)
       log('COURSE_GRANT', userIds.join(','), JSON.stringify({ courseIds, reason }))
       result = { user_count: userIds.length, course_count: courseIds.length }
+    } else if (/^\/courses\/\d+\/join$/.test(path) && method === 'POST') {
+      const c=course(id)
+      if (!c.elective || c.status!=='PUBLISHED') fail('这门课未开放自主选修',403)
+      if (!enrolled(me.id,id)) {
+        grant(me.id,id)
+        log('ELECTIVE_JOIN',id,c.title)
+      }
+      result = enrolled(me.id,id)
     } else if (path === '/courses' && method === 'GET')
       result = s.courses.filter(
         (c) => c.status === 'PUBLISHED' && (isAdmin || enrolled(me.id, c.id)),
@@ -490,6 +503,7 @@ export function createDemo(storage, now = () => Date.now()) {
       const c = course(id)
       if (c.owner_id === me.id) fail('不能审核自己的课程')
       if (c.status !== 'PENDING') fail('课程不处于待审核状态')
+      if (body.approve && c.revises) approveRevision(s, c, me)
       c.status = body.approve ? 'PUBLISHED' : 'REJECTED'
       c.review_note = body.note
       s.reviews.push({
@@ -514,6 +528,7 @@ export function createDemo(storage, now = () => Date.now()) {
         Object.assign(c, body, { status: 'DRAFT' })
         result = c
       } else {
+        if (c.status==='ARCHIVED' && !isAdmin) fail('课程已归档',403)
         if (!isAdmin && c.owner_id !== me.id && !(c.status === 'PUBLISHED' && enrolled(me.id, id)))
           fail('课程未分配或尚未发布', 403)
         result = {
@@ -543,7 +558,7 @@ export function createDemo(storage, now = () => Date.now()) {
       result = s.reviews.filter((r) => r.course_id === id)
     } else if (path === '/learning/courses')
       result = s.enrollments
-        .filter((e) => e.user_id === me.id)
+        .filter((e) => e.user_id === me.id && course(e.course_id).status==='PUBLISHED')
         .map((e) => ({ ...course(e.course_id), ...e, id: e.course_id }))
     else if (/^\/courses\/\d+\/progress$/.test(path)) {
       if (!enrolled(me.id, id)) fail('课程未分配', 403)
@@ -853,7 +868,15 @@ export function createDemo(storage, now = () => Date.now()) {
         ans.answer = body.answer
       } else if (path.endsWith('/events')) {
         a.events = a.events || []
-        a.events.push({ type: body.event, time: now() })
+        if (a.status !== 'IN_PROGRESS' || now() >= a.deadline_ms) fail('考试已结束')
+        if (!['BLUR','FOCUS'].includes(body.event)) fail('不支持的考试事件',400)
+        if (a.events.at(-1)?.type !== body.event) {
+          a.events.push({ type: body.event, time: now() })
+          if (body.event === 'BLUR' && a.events.filter(x=>x.type==='BLUR').length===3) {
+            const exam=s.exams.find(e=>e.id===a.exam_id)
+            warning('EXAM_SWITCH',null,null,exam.title+' · 第 '+a.attempt_no+' 次作答出现 3 次离屏，请复核。',a.id)
+          }
+        }
       } else {
         if (path.endsWith('/submit') || now() >= a.deadline_ms) finish(a)
         result = attemptView(a)
@@ -1098,7 +1121,8 @@ export function createDemo(storage, now = () => Date.now()) {
                 expected_people: p.userIds.length,
                 completed_people: p.userIds.filter(
                   (u) =>
-                    p.courseIds.every((c) => done(u, c)) &&
+                    (p.mode === '线下' || p.courseIds.every((c) => done(u, c))) &&
+                    (!p.requiredSessionId || s.offlineAttendance.some(r=>r.session_id===p.requiredSessionId && r.user_id===u && r.status==='PRESENT')) &&
                     p.examIds.every((e) =>
                       s.attempts.some((a) => a.exam_id === e && a.user_id === u && a.passed),
                     ),
@@ -1179,7 +1203,7 @@ export function createDemo(storage, now = () => Date.now()) {
       const sub = s.submissions.find((x) => x.id === id) || fail('提交不存在')
       manage(s.assignments.find((a) => a.id === sub.assignment_id).course_id)
       if (sub.user_id === me.id) fail('不能给自己评分')
-      Object.assign(sub, body)
+      Object.assign(sub, body, { graded_at: iso() })
     } else if (/^\/courses\/\d+\/feedback$/.test(path)) {
       if (method === 'GET') {
         manage(id)
@@ -1196,8 +1220,9 @@ export function createDemo(storage, now = () => Date.now()) {
   return {
     dispatch,
     reset() {
-      save(seed())
+      save(fresh())
     },
     read,
+    save,
   }
 }

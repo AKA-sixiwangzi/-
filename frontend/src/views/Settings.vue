@@ -30,7 +30,7 @@ async function apply() {
     if (!/^\/(?!\/)[\w/-]*$/.test(base.value))
       throw new Error('请输入同域API路径，例如 /api 或 /training/api。')
     session.apiBase = base.value.replace(/\/$/, '')
-    safeStorage.setItem('xuri-api-base', session.apiBase)
+    safeStorage.setItem('xuri-review-api-base', session.apiBase)
     if (mode.value !== session.mode) await changeMode(mode.value)
     await router.push(session.me ? '/' : '/login')
   }, '运行模式已更新')

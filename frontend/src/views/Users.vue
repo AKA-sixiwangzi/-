@@ -7,6 +7,8 @@ import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import LoadState from '../components/LoadState.vue'
 import Empty from '../components/Empty.vue'
+import BatchEmployees from '../components/BatchEmployees.vue'
+const batch = ref(false)
 const rows = ref([]),
   org = ref({ departments: [], positions: [], grades: [] }),
   search = ref(''),
@@ -24,7 +26,7 @@ const { loading, error, reload } = useLoad(
     ([rows.value, org.value] = await Promise.all([api('/admin/users'), api('/organization')])),
 )
 const filtered = computed(() =>
-  rows.value.filter((user) => (user.display_name + ' ' + user.username).includes(search.value)),
+  rows.value.filter((user) => (user.display_name + ' ' + user.username + ' ' + (user.employee_no || '')).includes(search.value)),
 )
 const managedDepartments = computed(() => {
   const ids = selected.value?.manager_department_ids || selected.value?.scopes || []
@@ -116,6 +118,9 @@ async function submit() {
       <p>岗位统一为专业岗、管理岗、综合岗；一个员工账号可以兼任多种角色。</p>
     </div>
     <div class="btn-row">
+      <button v-if="session.mode === 'demo'" class="btn white" @click="batch = true">
+        <Icon name="upload" :size="16" />批量建号
+      </button>
       <button class="btn white" @click="openOrganization()">
         <Icon name="building" :size="16" />新增组织字典</button
       ><button class="btn" @click="create"><Icon name="plus" :size="16" />添加员工</button>
@@ -129,7 +134,7 @@ async function submit() {
     <div class="search-input">
       <Icon name="search" :size="16" /><input
         v-model="search"
-        placeholder="筛选本页姓名 / 账号"
+        placeholder="筛选姓名 / 账号 / 工号"
         aria-label="筛选员工"
       />
     </div>
@@ -152,7 +157,8 @@ async function submit() {
           <tr v-for="user in filtered" :key="user.id">
             <td>
               <strong>{{ user.display_name }}</strong>
-              <small class="muted"> #{{ user.id }}</small>
+              <small class="muted"> {{ user.employee_no ? '工号 ' + user.employee_no : '#' + user.id }}</small>
+              <small v-if="user.duties" class="muted job-grade duties">{{ user.duties }}</small>
             </td>
             <td>{{ user.username }}</td>
             <td>
@@ -162,6 +168,7 @@ async function submit() {
               {{ positionLabel(org.positions.find((item) => item.id === user.position_id)) }}
               <small class="muted job-grade">
                 {{ org.grades.find((item) => item.id === user.grade_id)?.name || '职级未设置' }}
+                <span v-if="user.grade_level"> · 职等 {{ user.grade_level }}</span>
               </small>
             </td>
             <td>
@@ -215,6 +222,7 @@ async function submit() {
     </div>
     <Empty v-else title="没有符合条件的员工" />
   </LoadState>
+  <BatchEmployees v-if="batch" @close="batch = false" @saved="batch = false; search = ''; reload()" />
   <Modal v-if="dialog" :title="title" @close="dialog = ''">
     <form @submit.prevent="submit">
       <div class="form-grid">
@@ -367,6 +375,7 @@ async function submit() {
   </Modal>
 </template>
 <style scoped>
+.duties { min-width:100px;max-width:200px;white-space:normal;overflow-wrap:anywhere; }
 .role-tags {
   display: flex;
   flex-wrap: wrap;

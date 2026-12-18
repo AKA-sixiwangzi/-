@@ -1,14 +1,17 @@
 <script setup>
 import { ref, computed } from 'vue'
-import { useRouter } from 'vue-router'
-import { api, perform, ui } from '../lib/api.js'
+import { useRouter, useRoute } from 'vue-router'
+import { api, perform, ui, toast } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
 import { dateText } from '../lib/rules.js'
 import Icon from '../components/Icon.vue'
 import Status from '../components/Status.vue'
 import LoadState from '../components/LoadState.vue'
 import Empty from '../components/Empty.vue'
-const router = useRouter(),
+const route = useRoute(),
+  router = useRouter(),
+  selected = computed(() => String(route.query.exam || '')),
+  fullScreenAvailable = !!document.fullscreenEnabled && !!document.documentElement.requestFullscreen,
   rows = ref([]),
   filter = ref('all'),
   tabs = [
@@ -20,17 +23,30 @@ const router = useRouter(),
 const { loading, error, reload } = useLoad(async () => (rows.value = await api('/exams')))
 const filtered = computed(() =>
   rows.value.filter(
-    (e) =>
+    (e) => (!selected.value || selected.value === String(e.exam.id)) && (
       filter.value === 'all' ||
       (filter.value === 'READY'
         ? ['READY', 'RETAKE', 'IN_PROGRESS'].includes(e.zone)
-        : e.zone === filter.value),
+        : e.zone === filter.value)),
   ),
 )
-async function start(e) {
+async function start(e, focus = false) {
   await perform(async () => {
-    const r = await api('/exams/' + e.exam.id + '/start', 'POST')
-    await router.push('/attempt/' + r.attempt.id)
+    if (focus) {
+      try {
+        await document.documentElement.requestFullscreen()
+      } catch {
+        toast('未开启全屏。请检查浏览器权限或使用普通答题模式。', 'error')
+        return
+      }
+    }
+    try {
+      const r = await api('/exams/' + e.exam.id + '/start', 'POST')
+      await router.push('/attempt/' + r.attempt.id + (focus ? '?focus=1' : ''))
+    } catch (e) {
+      if (focus && document.fullscreenElement) await document.exitFullscreen()
+      throw e
+    }
   })
 }
 </script>
@@ -44,6 +60,11 @@ async function start(e) {
     <RouterLink to="/results" class="btn white"
       ><Icon name="award" :size="17" />查看培训成果</RouterLink
     >
+  </div>
+  <div class="notice exam-info">
+    <div>答题时离开页面会遮住试题，计时继续。第 3 次有效离屏将提醒管理员核实。短暂失焦不计次。</div>
+    <div v-if="fullScreenAvailable">选择全屏答题后，退出全屏也会记录。浏览器无法锁定其他设备或应用。</div>
+    <RouterLink v-if="selected" class="text-link" to="/exams">取消指定考试，查看全部</RouterLink>
   </div>
   <div class="panel filter-bar">
     <div class="tabs">
@@ -82,6 +103,12 @@ async function start(e) {
           </div>
         </div>
         <footer>
+          <button
+            v-if="fullScreenAvailable && ['READY', 'RETAKE', 'IN_PROGRESS'].includes(e.zone)"
+            class="btn small outline"
+            :disabled="ui.busy > 0"
+            @click="start(e, true)"
+          ><Icon name="shield" :size="15" />全屏答题</button>
           <span>剩余 {{ Math.max(0, e.exam.max_attempts - e.attempts.length) }} 次机会</span
           ><button
             class="btn small"
@@ -107,6 +134,11 @@ async function start(e) {
   /></LoadState>
 </template>
 <style scoped>
+.exam-info {
+  margin-bottom: 14px;
+  display: grid;
+  gap: 5px;
+}
 .exam-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -171,6 +203,8 @@ async function start(e) {
   font-size: 9px;
 }
 .exam-card footer {
+  flex-wrap: wrap;
+  gap: 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;

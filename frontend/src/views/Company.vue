@@ -34,7 +34,7 @@ async function paginate(delta) {
 async function exportReport() {
   if (session.mode === 'api')
     return perform(() => download('/reports/training.csv', '培训任务明细.csv'))
-  const rows = data.value.details
+  const rows = filtered.value
   const cell = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"'
   const csv =
       '\uFEFF员工,课程,完成状态\r\n' +
@@ -59,6 +59,8 @@ async function exportReport() {
       <p>从任务到结果，了解组织学习的每一份进展。</p>
     </div>
     <div class="btn-row">
+      <RouterLink v-if="session.mode==='demo'" to="/scores" class="btn white">学习积分榜</RouterLink>
+      <RouterLink v-if="session.mode==='demo'&&session.me.roles.includes('ADMIN')" to="/scores?tab=teacher" class="btn white">内训师得分</RouterLink>
       <button class="btn white" @click="reload"><Icon name="refresh" :size="16" />刷新</button
       ><button class="btn" @click="exportReport">
         <Icon name="download" :size="16" />导出任务明细
@@ -161,11 +163,12 @@ async function exportReport() {
       <section v-if="data.plans?.length" class="panel section-spacer">
         <header class="panel-head">
           <h2>培训计划达成</h2>
-          <span class="caption">需同时完成计划课程与关联考试</span>
+          <span class="caption">按计划的课程、考试及必到场次计算</span>
         </header>
         <div v-for="p in data.plans" :key="p.id" class="plan-progress">
           <div>
-            <strong>{{ p.title }}</strong
+            <RouterLink v-if="session.mode==='demo' && session.me.roles.includes('ADMIN')" :to="'/teaching/plans?plan='+p.id" class="text-link">{{ p.title }}　查看明细 →</RouterLink>
+            <strong v-else>{{ p.title }}</strong
             ><small>截止 {{ dateText(p.due_at) }}</small>
           </div>
           <div class="progress">
@@ -183,12 +186,13 @@ async function exportReport() {
         <header class="section-title">
           <div>
             <h2>任务明细</h2>
-            <p>当前第 {{ Math.floor(page / 200) + 1 }} 页 · 每页最多200条</p>
+            <p v-if="session.mode==='demo'">当前范围内共 {{ filtered.length }} 条，导出结果随筛选同步</p>
+            <p v-else>当前第 {{ Math.floor(page / 200) + 1 }} 页 · 每页最多200条</p>
           </div>
           <div class="search-input">
             <Icon name="search" :size="16" /><input
               v-model="search"
-              placeholder="筛选本页姓名 / 课程"
+              :placeholder="session.mode==='demo'?'筛选姓名 / 课程':'筛选本页姓名 / 课程'"
               aria-label="筛选任务明细"
             />
           </div>
@@ -220,7 +224,7 @@ async function exportReport() {
           </table>
         </div>
         <Empty v-else title="暂无符合条件的任务" />
-        <div class="pagination">
+        <div v-if="session.mode!=='demo'" class="pagination">
           <button class="btn white small" :disabled="page === 0" @click="paginate(-200)">
             上一页</button
           ><button class="btn white small" :disabled="details.length < 200" @click="paginate(200)">

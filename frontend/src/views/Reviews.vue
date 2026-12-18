@@ -1,6 +1,6 @@
 <script setup>
 import { ref } from 'vue'
-import { api, perform, ui } from '../lib/api.js'
+import { api, perform, resource, session, ui } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
 import Modal from '../components/Modal.vue'
 import Status from '../components/Status.vue'
@@ -11,10 +11,38 @@ const rows = ref([]),
   selected = ref(null),
   detail = ref(null),
   approve = ref(true),
+  supplements = ref([]),
+  extra = ref(null),
   note = ref('')
-const { loading, error, reload } = useLoad(
-  async () => (rows.value = await api('/admin/courses/pending')),
-)
+const { loading, error, reload } = useLoad(async () => {
+  rows.value = await api('/admin/courses/pending')
+  if (session.mode === 'demo') supplements.value = await api('/admin/supplements')
+})
+function inspectExtra(item) {
+  extra.value = item
+  note.value = ''
+  approve.value = true
+}
+async function downloadExtra(file) {
+  await perform(async () => {
+    const link = document.createElement('a')
+    link.href = await resource(file.asset_id)
+    link.download = file.name
+    link.click()
+  })
+}
+async function reviewExtra() {
+  await perform(async () => {
+    if (approve.value) {
+      for (const file of extra.value.items) await resource(file.asset_id)
+    }
+    await api('/admin/supplements/' + extra.value.id + '/review', 'POST', {
+      approve: approve.value, note: note.value
+    })
+    extra.value = null
+    await reload()
+  }, '已保存审核决定，原学习结果保持不变')
+}
 async function open(c) {
   await perform(async () => {
     detail.value = await api('/courses/' + c.id)
@@ -44,8 +72,35 @@ async function submit() {
     <span class="tag">{{ rows.length }} 门待审核</span>
   </div>
   <div class="notice">
-    核验视频、PDF、PPT和网页资料的内容与可用性。纯资料课程也可审核发布；课程作者发布后兼任内训师，不能审核本人课程。
+    核验视频、文档和网页资料的内容与可用性。纯资料课程也可审核发布；课程作者发布后兼任内训师，不能审核本人课程。
   </div>
+  <section v-if="supplements.length" class="panel" style="margin-bottom:20px">
+    <h3>课件补充审核 · {{supplements.length}}</h3>
+    <div v-for="item in supplements" :key="item.id" class="batch-review">
+      <div>
+        <strong>{{item.course_title}} · {{item.topic}}</strong>
+        <p class="caption">{{item.author}}　{{item.items.length}} 份选看资料</p>
+      </div>
+      <button class="text-link" @click="inspectExtra(item)">审核补充资料</button>
+    </div>
+  </section>
+  <Modal v-if="extra" :title="'课件补充 · '+extra.course_title" @close="extra = null">
+    <h3>{{extra.topic}}</h3>
+    <p class="prose">仅对获授权的学员发布选看资料。请下载核对后再批准，原有成绩和进度保持不变。</p>
+    <div v-for="file in extra.items" :key="file.asset_id" class="batch-review">
+      <div><strong>{{file.title}}</strong><p class="caption">{{file.name}}</p></div>
+      <button class="text-link" @click="downloadExtra(file)">下载核验</button>
+    </div>
+    <form @submit.prevent="reviewExtra" class="section-spacer">
+      <label class="field">审核决定
+        <select v-model="approve"><option :value="true">审核通过并发布</option><option :value="false">驳回</option></select>
+      </label>
+      <label class="field section-spacer">审核说明（必填）
+        <textarea required maxlength="1000" v-model="note" placeholder="填写核验结果或修改建议"></textarea>
+      </label>
+      <footer class="form-actions"><button class="btn" :disabled="ui.busy>0">保存审核结果</button></footer>
+    </form>
+  </Modal>
   <LoadState :loading="loading" :error="error" @retry="reload"
     ><div class="table-wrap" v-if="rows.length">
       <table>
@@ -134,3 +189,9 @@ async function submit() {
     </form></Modal
   >
 </template>
+
+<style scoped>
+.batch-review {display:flex;align-items:center;gap:12px;justify-content:space-between;padding:15px 0;border-bottom:1px solid #e0e8f4;font-size:13px}
+.batch-review>div{min-width:0;overflow-wrap:anywhere}
+.batch-review button{flex-shrink:0}
+</style>

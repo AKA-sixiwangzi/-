@@ -122,7 +122,8 @@ const attempts = computed(() =>
               <td><Status :value="c.completed ? 'COMPLETED' : '待完成'" /></td>
               <td>{{ dateText(c.completed_at) }}</td>
               <td>
-                <RouterLink :to="'/courses/' + c.id" class="text-link">{{
+                <span v-if="c.status==='ARCHIVED'">历史结果 · 已归档</span>
+                <RouterLink v-else :to="'/courses/' + c.id" class="text-link">{{
                   c.completed ? '复习课程' : '继续学习'
                 }}</RouterLink>
               </td>

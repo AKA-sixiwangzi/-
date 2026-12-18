@@ -2,6 +2,7 @@
 import { ref, computed } from 'vue'
 import { api, upload, perform, ui, loadMe, session } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
+import CourseBatch from '../components/CourseBatch.vue'
 import Modal from '../components/Modal.vue'
 import Icon from '../components/Icon.vue'
 import Status from '../components/Status.vue'
@@ -9,6 +10,8 @@ import Empty from '../components/Empty.vue'
 import LoadState from '../components/LoadState.vue'
 const rows = ref([]),
   dialog = ref(false),
+  supplement = ref(null),
+  supplements = ref([]),
   selected = ref(null),
   detail = ref(null),
   form = ref({ title: '', category: '经验分享', description: '' }),
@@ -33,6 +36,8 @@ const materialAccept = computed(
   () =>
     ({
       TEXT: '.txt,text/plain',
+      WORD: '.doc,.docx',
+      EXCEL: '.xls,.xlsx',
       PDF: '.pdf,application/pdf',
       PPT: '.ppt,.pptx,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation',
     })[material.value.materialType],
@@ -49,7 +54,7 @@ function newMaterial() {
 }
 function materialLabel(type) {
   return (
-    { TEXT: '文字 / TXT', PDF: 'PDF', PPT: 'PPT / PPTX', LINK: '网页链接' }[type || 'TEXT'] || type
+    { TEXT: '文字 / TXT', PDF: 'PDF', PPT: 'PPT / PPTX', WORD: 'Word', EXCEL: 'Excel', VIDEO: '选看视频', LINK: '网页链接' }[type || 'TEXT'] || type
   )
 }
 function changeMaterialType() {
@@ -59,6 +64,7 @@ function changeMaterialType() {
 }
 const { loading, error, reload } = useLoad(async () => {
   rows.value = await api('/teaching/courses')
+  if (session.mode === 'demo') supplements.value = await api('/teaching/supplements')
   await loadMe()
 })
 async function open(c) {
@@ -73,6 +79,16 @@ async function open(c) {
   uploadName.value = ''
   lesson.value.videoAssetId = ''
   dialog.value = true
+}
+async function batchSaved() {
+  if (supplement.value) {
+    supplement.value = null
+    await reload()
+  } else {
+    detail.value = await api('/courses/' + selected.value.id)
+    lesson.value.sortOrder = detail.value.lessons.length + 1
+    step.value = 'materials'
+  }
 }
 async function saveInfo() {
   await perform(async () => {
@@ -109,7 +125,7 @@ async function materialFileChange(e) {
   const file = e.target.files?.[0]
   if (!file) return
   await perform(async () => {
-    const allowed = { TEXT: /\.txt$/i, PDF: /\.pdf$/i, PPT: /\.(ppt|pptx)$/i }
+    const allowed = { WORD: /\.docx?$/i, EXCEL: /\.xlsx?$/i, TEXT: /\.txt$/i, PDF: /\.pdf$/i, PPT: /\.(ppt|pptx)$/i }
     if (!allowed[material.value.materialType]?.test(file.name))
       throw new Error('文件格式与所选资料类型不符，请重新选择')
     let text
@@ -221,7 +237,7 @@ async function submit(c) {
         <tbody>
           <tr v-for="c in rows" :key="c.id">
             <td>
-              <strong>{{ c.title }}</strong>
+              <strong>{{ c.title }}{{ c.revises ? " · V" + c.revision : "" }}</strong>
               <p v-if="c.review_note" class="caption">审核说明：{{ c.review_note }}</p>
             </td>
             <td>{{ c.category }}</td>
@@ -237,7 +253,8 @@ async function submit(c) {
                   >预览课程</RouterLink
                 ><RouterLink v-if="c.status === 'PUBLISHED'" to="/teaching" class="text-link"
                   >学习统计</RouterLink
-                ><button
+                ><button v-if="session.mode === 'demo' && c.status === 'PUBLISHED'" class="text-link" @click="supplement = c">补充资料</button>
+                <button
                   v-if="c.status === 'PUBLISHED'"
                   class="text-link danger-text"
                   @click="archive(c)"
@@ -256,7 +273,19 @@ async function submit(c) {
       text="从一段视频、一份讲义开始，创建你的第一门分享课程。"
       ><button class="btn" @click="open()">创建第一门课程</button></Empty
     ></LoadState
-  ><Modal
+  >
+  <section class="panel section-spacer" v-if="supplements.length">
+    <h3>课件补充记录</h3>
+    <div class="saved-material" v-for="item in supplements" :key="item.id">
+      <div><strong>{{item.course_title}} · {{item.topic}}</strong>
+        <small>{{item.items.length}} 份课件　{{item.note}}</small></div>
+      <span class="tag">{{ ({PENDING:'待审核',APPROVED:'已发布',REJECTED:'已驳回'})[item.status] }}</span>
+    </div>
+  </section>
+  <Modal v-if="supplement" :title="'补充资料 · ' + supplement.title" wide @close="supplement = null">
+    <CourseBatch :course-id="supplement.id" supplement @saved="batchSaved" />
+  </Modal>
+  <Modal
     v-if="dialog"
     :title="selected ? '编辑课程 · ' + selected.title : '创建分享课程'"
     wide
@@ -276,7 +305,10 @@ async function submit(c) {
       >
         03 课程资料
       </button>
+      <button v-if="session.mode === 'demo'" :disabled="!selected"
+        :class="{active:step==='batch'}" @click="step='batch'">批量拖入</button>
     </div>
+    <CourseBatch v-if="session.mode === 'demo' && selected" v-show="step === 'batch'" :course-id="selected.id" @saved="batchSaved" />
     <form v-if="step === 'info'" @submit.prevent="saveInfo">
       <div class="form-grid">
         <label class="field span-2"
@@ -363,8 +395,7 @@ async function submit(c) {
       </form></template
     ><template v-if="step === 'materials'"
       ><p class="notice">
-        支持文字、PDF、PPT/PPTX
-        和网页链接。无需视频也能开课，至少添加一份必读资料即可提交。阅读完成需员工主动确认，不统计为视频播放时长。
+        支持文字、PDF、PPT/PPTX<span v-if="session.mode==='demo'">、Word、Excel</span> 和网页链接。无需视频也能开课，至少添加一份必读资料即可提交。阅读完成需员工主动确认，不统计为视频播放时长。
       </p>
       <p v-if="session.mode === 'demo'" class="notice gold">
         演示上传文件仅在当前页面有效，刷新后需重新上传；资料名称和学习记录会保留。正式模式由服务器保存文件。
@@ -391,6 +422,8 @@ async function submit(c) {
               <option value="TEXT">文字 / TXT</option>
               <option value="PDF">PDF 文档</option>
               <option value="PPT">PPT / PPTX 课件</option>
+              <option v-if="session.mode === 'demo'" value="WORD">Word 文档</option>
+              <option v-if="session.mode === 'demo'" value="EXCEL">Excel 表格</option>
               <option value="LINK">网页链接</option>
             </select></label
           >
@@ -444,8 +477,8 @@ async function submit(c) {
             />
           </label>
         </div>
-        <p v-if="material.materialType === 'PPT'" class="caption section-spacer">
-          PPT / PPTX 提供下载后用 Office 或兼容软件打开，不提供浏览器原生翻页预览。
+        <p v-if="['WORD', 'EXCEL', 'PPT'].includes(material.materialType)" class="caption section-spacer">
+          Office 课件下载后通过本机软件打开。
         </p>
         <footer class="form-actions">
           <button class="btn outline" :disabled="ui.busy > 0">保存课程资料</button

@@ -1,8 +1,19 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { useRoute, onBeforeRouteLeave } from 'vue-router'
-import { api, media, resource, session, perform, toast, ui } from '../lib/api.js'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { useRoute, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import { api, demo, media, resource, session, perform, toast, ui } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
+import { sampleLesson } from '../lib/course-videos.js'
+function lessonMedia(lesson) {
+  if (session.mode === 'demo' && lesson.video_asset_id === 'demo-video') {
+    const url = sampleLesson(lesson.sample_id ?? lesson.id)
+    if (url) return url
+  }
+  return media(lesson.video_asset_id)
+}
+import { dateText } from '../lib/rules.js'
+import CourseNotebook from '../components/CourseNotebook.vue'
+import Status from '../components/Status.vue'
 import Icon from '../components/Icon.vue'
 import LoadState from '../components/LoadState.vue'
 import Empty from '../components/Empty.vue'
@@ -21,6 +32,12 @@ const route = useRoute(),
   networkError = ref(''),
   preview = ref(false),
   tab = ref('materials'),
+  tabsPanel = ref(null),
+  optionalVideo = ref(null),
+  replay = ref(null),
+  exams = ref([]),
+  examError = ref(''),
+  instructor = ref(''),
   question = ref(''),
   answer = ref(null),
   asking = ref(false),
@@ -30,7 +47,7 @@ const route = useRoute(),
   comment = ref('')
 let sid = '',
   seq = 1,
-  running = false,
+  draining = null,
   outbox = [],
   heartbeat,
   refreshTicket,
@@ -52,6 +69,53 @@ const total = computed(
       })) || [],
   ),
   requiredCount = computed(() => materials.value.filter((m) => m.required).length)
+function setReplayVideo(node) { optionalVideo.value = node }
+const notebook = computed(() => !preview.value && session.mode === 'demo')
+const tabs = computed(() => [
+  ['materials', '课程资料'],
+  ...(notebook.value ? [['notes', '学习笔记'], ['discussion', '课程讨论']] : []),
+  ['homework', '课后作业'],
+  ...(!preview.value ? [['exams', '课程考试']] : []),
+  ['feedback', '学习评价'],
+])
+function duration(value) {
+  const minutes = Math.floor(value / 60)
+  const seconds = Math.round(value % 60)
+  return (minutes ? minutes + ' 分 ' : '') + (seconds ? seconds + ' 秒' : '')
+}
+function currentPosition() {
+  return video.value?.currentTime || 0
+}
+async function jump(lesson, seconds) {
+  if (lesson.id !== selected.value?.id) await choose(lesson)
+  await nextTick()
+  if (!video.value || selected.value?.id !== lesson.id || !src.value) return
+  const v = video.value
+  // Use the usual video seeking events. Notes cannot grant credit for skipped intervals.
+  const seekToNote = () => {
+    if (v === video.value && selected.value?.id === lesson.id) v.currentTime = Math.min(seconds, v.duration)
+  }
+  v.pause()
+  if (v.readyState) seekToNote()
+  else v.addEventListener('loadedmetadata', seekToNote, { once: true })
+  v.scrollIntoView({ block: 'center', behavior: 'smooth' })
+}
+async function showMaterial(m) {
+  tab.value = 'materials'
+  await nextTick()
+  document.getElementById('material-' + m.id)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+}
+async function loadExams() {
+  if (preview.value) return
+  examError.value = ''
+  try {
+    exams.value = (await api('/exams')).filter((row) =>
+      row.prerequisites.some((c) => Number(c.id) === id),
+    )
+  } catch (e) {
+    examError.value = e.message
+  }
+}
 const { loading, error, reload } = useLoad(async () => {
   detail.value = await api('/courses/' + id)
   progress.value = []
@@ -69,29 +133,54 @@ const { loading, error, reload } = useLoad(async () => {
   }
   learning.value = await api('/courses/' + id + '/learning-status')
   work.value = await api('/courses/' + id + '/coursework')
+  if (session.mode === 'demo') {
+    const owner = demo.read().users.find((u) => u.id === detail.value.course.owner_id)
+    instructor.value = owner?.display_name || ''
+  }
+  const initial = route.query.tab === 'work' ? 'homework' : route.query.tab
+  tab.value = tabs.value.some(([key]) => key === initial) ? initial : 'materials'
   selected.value =
     detail.value.lessons.find((l) => !progress.value.find((p) => p.id === l.id)?.completed) ||
     detail.value.lessons[0]
   if (selected.value) {
     try {
-      src.value = await media(selected.value.video_asset_id)
+      src.value = await lessonMedia(selected.value)
     } catch (e) {
       networkError.value = e.message
     }
   }
 })
+watch(loading, async (value) => {
+  if (!value && route.query.tab) {
+    await nextTick()
+    tabsPanel.value?.scrollIntoView({ block: 'start' })
+  }
+})
+watch(tab, (value) => {
+  if (value === 'exams') void loadExams()
+  if (value !== 'materials') replay.value = null
+})
+watch(() => learning.value?.completed, () => {
+  if (tab.value === 'exams') void loadExams()
+})
 async function refreshLearningStatus() {
   learning.value = await api('/courses/' + id + '/learning-status')
 }
-async function flush() {
-  if (running || !outbox.length || !sid) return
-  running = true
+function flush() {
+  if (!draining && sid && outbox.length) draining = drain().finally(() => { draining = null })
+  return draining
+}
+async function drain() {
   while (outbox.length) {
     const entry = outbox[0]
     try {
       const r = await api('/learning/sessions/' + sid + '/events', 'POST', { ...entry, seq })
       seq++
       outbox.shift()
+      if (entry.event === 'END') {
+        sid = ''
+        seq = 1
+      }
       networkError.value = ''
       if (r?.lessons) {
         const completed = progress.value
@@ -115,10 +204,9 @@ async function flush() {
       break
     }
   }
-  running = false
 }
 function report(event) {
-  if (preview.value || !sid) return
+  if (preview.value || !sid || outbox.some((entry) => entry.event === 'END')) return
   outbox.push({
     position: Math.max(0, video.value?.currentTime || 0),
     event,
@@ -129,6 +217,7 @@ function report(event) {
 }
 async function onPlaying() {
   if (internalSeek || leaving) return
+  optionalVideo.value?.pause()
   playing.value = true
   buffering.value = false
   if (preview.value) return
@@ -158,7 +247,7 @@ function wait() {
   report('PAUSE')
 }
 function seek() {
-  if (internalSeek) return
+  if (internalSeek || preview.value) return
   report('SEEK')
   toast('拖动位置已记录，跳过的片段不计入有效进度。', 'info')
 }
@@ -175,6 +264,7 @@ function ended() {
 }
 async function closeSession() {
   video.value?.pause()
+  optionalVideo.value?.pause()
   if (sid) {
     report('END')
     await flush()
@@ -194,7 +284,7 @@ async function choose(l) {
     networkError.value = ''
     playing.value = false
     try {
-      src.value = await media(l.video_asset_id)
+      src.value = await lessonMedia(l)
     } catch (e) {
       networkError.value = e.message
     }
@@ -203,7 +293,7 @@ async function choose(l) {
 async function retry() {
   if (!sid) {
     try {
-      if (selected.value) src.value = await media(selected.value.video_asset_id)
+      if (selected.value) src.value = await lessonMedia(selected.value)
       networkError.value = ''
     } catch (e) {
       networkError.value = e.message
@@ -216,12 +306,13 @@ async function retry() {
 function visibility() {
   if (document.visibilityState === 'hidden') {
     video.value?.pause()
+    optionalVideo.value?.pause()
     playing.value = false
   }
 }
 function materialLabel(m) {
   return (
-    { TEXT: '文字 / TXT', PDF: 'PDF 文档', PPT: 'PPT / PPTX 课件', LINK: '网页链接' }[
+    { TEXT: '文字 / TXT', PDF: 'PDF 文档', PPT: 'PPT / PPTX 课件', LINK: '网页链接', WORD: 'Word 文档', EXCEL: 'Excel 表格', VIDEO: '选看回放' }[
       m.material_type || 'TEXT'
     ] || '学习资料'
   )
@@ -243,6 +334,28 @@ async function previewPdf(m) {
   materialErrors.value[m.id] = ''
   try {
     materialPreviews.value[m.id] = await resource(m.asset_id)
+  } catch (e) {
+    materialErrors.value[m.id] = e.message
+  }
+}
+async function playReplay(m) {
+  materialErrors.value[m.id] = ''
+  replay.value = null
+  try {
+    const url = await media(m.asset_id)
+    video.value?.pause()
+    replay.value = { id: m.id, url }
+  } catch (e) {
+    materialErrors.value[m.id] = e.message
+  }
+}
+async function saveOfficeFile(m) {
+  materialErrors.value[m.id] = ''
+  try {
+    const link = document.createElement('a')
+    link.href = await resource(m.asset_id)
+    link.download = m.file_name || m.title
+    link.click()
   } catch (e) {
     materialErrors.value[m.id] = e.message
   }
@@ -287,7 +400,7 @@ async function renew() {
     active = !v.paused
   v.pause()
   try {
-    src.value = await media(selected.value.video_asset_id)
+    src.value = await lessonMedia(selected.value)
     v.addEventListener(
       'loadedmetadata',
       () => {
@@ -308,7 +421,7 @@ onMounted(() => {
   refreshTicket = setInterval(renew, 840000)
   document.addEventListener('visibilitychange', visibility)
 })
-onBeforeRouteLeave(async () => {
+async function finishLearning() {
   leaving = true
   try {
     await closeSession()
@@ -318,7 +431,9 @@ onBeforeRouteLeave(async () => {
     leaving = false
     return window.confirm('还有学习记录未同步。确认离开吗？未同步部分可能不计入进度。')
   }
-})
+}
+onBeforeRouteLeave(finishLearning)
+onBeforeRouteUpdate(finishLearning)
 onUnmounted(() => {
   clearInterval(heartbeat)
   clearInterval(refreshTicket)
@@ -327,15 +442,16 @@ onUnmounted(() => {
 </script>
 <template>
   <RouterLink to="/courses" class="back-link"
-    ><Icon name="arrow" :size="15" />返回我的课程</RouterLink
+    ><Icon name="arrow" :size="15" />返回课程中心</RouterLink
   ><LoadState :loading="loading" :error="error" @retry="reload"
     ><template v-if="detail"
       ><div class="page-heading">
         <div>
-          <p class="eyebrow">LEARN WITH PURPOSE</p>
+          <p class="eyebrow">COURSE CLASSROOM</p>
           <h1>{{ detail.course.title }}</h1>
           <p>
             {{ detail.course.category }} ·
+            <template v-if="instructor">主讲 {{ instructor }} · </template>
             {{ detail.lessons.length ? detail.lessons.length + ' 个视频章节 · ' : ''
             }}{{ detail.materials.length }} 份课程资料
           </p>
@@ -345,13 +461,18 @@ onUnmounted(() => {
         }}</span>
       </div>
       <div v-if="session.mode === 'demo'" class="notice gold">
-        演示记录仅保存在当前浏览器。视频按有效播放记录，资料需主动确认阅读；临时上传附件刷新后需重新上传，演示结果不计入正式培训。
+        演示学习仅保存在当前浏览器。必读资料需主动确认，临时上传的课件刷新后需重新上传。
       </div>
       <div v-if="networkError" class="notice error">
         {{ networkError }} <button class="text-link" @click="retry">重试同步</button>
       </div>
       <div class="player-layout">
         <section>
+          <div v-if="selected" class="lesson-now">
+            <span>第 {{ detail.lessons.indexOf(selected) + 1 }} 节</span>
+            <strong>{{ selected.title }}</strong>
+            <small>{{ duration(selected.duration_seconds) }}</small>
+          </div>
           <div v-if="detail.lessons.length" class="video-frame">
             <video
               v-if="src"
@@ -407,24 +528,51 @@ onUnmounted(() => {
               }}</span
             ><span>视频已覆盖 {{ videoPercent }}% · 有效 {{ Math.floor(effective) }} 秒</span>
           </div>
-          <div class="panel section-spacer">
-            <div class="tabs page-tabs">
-              <button :class="{ active: tab === 'materials' }" @click="tab = 'materials'">
-                课程资料</button
-              ><button :class="{ active: tab === 'work' }" @click="tab = 'work'">课后作业</button
-              ><button :class="{ active: tab === 'feedback' }" @click="tab = 'feedback'">
-                学习评价
+          <div ref="tabsPanel" class="panel section-spacer course-tools">
+            <div class="tabs page-tabs" role="group" aria-label="课程学习工具">
+              <button v-for="[key, title] in tabs" :key="key" :class="{ active: tab === key }" :aria-pressed="tab === key" @click="tab = key">
+                {{ title }}
               </button>
             </div>
+            <CourseNotebook
+              v-if="notebook"
+              v-show="tab === 'notes' || tab === 'discussion'"
+              :course-id="id"
+              :section="tab"
+              :lesson="selected"
+              :lessons="detail.lessons"
+              :get-time="currentPosition"
+              @jump="jump"
+            />
+            <template v-if="tab === 'exams' && !preview">
+              <div class="panel-head">
+                <h2>与本课程关联的考试</h2>
+                <RouterLink class="text-link" to="/exams">考试中心 <Icon name="right" :size="14" /></RouterLink>
+              </div>
+              <p v-if="examError" class="notice error">{{ examError }} <button class="text-link" @click="loadExams">重试</button></p>
+              <Empty v-else-if="!exams.length" title="暂无关联考试" text="分配给你的本课程考核将在此显示。" />
+              <article v-for="row in exams" :key="row.exam.id" class="material-block">
+                <div class="material-heading">
+                  <h3>{{ row.exam.title }}</h3>
+                  <Status :value="row.zone" />
+                </div>
+                <p class="caption">{{ row.exam.duration_minutes }} 分钟 · {{ row.exam.pass_score }} 分及格 · 截至 {{ dateText(row.exam.end_at) }}</p>
+                <div v-for="pre in row.prerequisites.filter((c) => !c.completed)" :key="pre.id" class="caption">
+                  需先完成《{{ pre.title }}》
+                  <RouterLink v-if="Number(pre.id) !== id" class="text-link" :to="'/courses/' + pre.id">去学习</RouterLink>
+                </div>
+                <RouterLink class="btn small section-spacer" :to="{ path: '/exams', query: { exam: row.exam.id } }">查看考试安排 <Icon name="right" :size="15"/></RouterLink>
+              </article>
+            </template>
             <template v-if="tab === 'materials'"
               ><p class="notice material-notice">
                 {{
                   preview
                     ? '当前为内容预览，不记录个人阅读完成状态。'
-                    : '请认真阅读后点击“确认已完成阅读”。仅打开、预览或下载资料不会自动计入进度；必读资料全部确认后才满足课程资料要求。'
+                    : '必读资料请在阅读后点击“确认已完成阅读”。仅打开或下载附件不会增加进度。'
                 }}
               </p>
-              <article v-for="m in materials" :key="m.id" class="material-block">
+              <article v-for="m in materials" :id="'material-' + m.id" :key="m.id" class="material-block">
                 <header class="material-heading">
                   <h3>
                     <Icon :name="m.material_type === 'LINK' ? 'external' : 'file'" :size="17" />{{
@@ -432,7 +580,7 @@ onUnmounted(() => {
                     }}
                   </h3>
                   <span class="tag" :class="{ 'material-done': m.acknowledged && !preview }">{{
-                    m.acknowledged && !preview ? '已确认阅读' : m.required ? '必读' : '选读'
+                    m.material_type === 'VIDEO' ? '选看' : m.acknowledged && !preview ? '已确认阅读' : m.required ? '必读' : '选读'
                   }}</span>
                 </header>
                 <p class="caption">
@@ -456,7 +604,15 @@ onUnmounted(() => {
                       materialPreviews[m.id] ? '重新获取 PDF 预览' : '预览 PDF'
                     }}
                   </button>
-                  <button class="text-link" @click="openAsset(m)">
+                  <template v-if="m.material_type === 'VIDEO'">
+                    <button class="text-link" @click="playReplay(m)"><Icon name="play" :size="15" />打开回放</button>
+                    <small class="caption">回放仅供复习，不增加必修进度。</small>
+                    <video v-if="replay?.id === m.id" :ref="setReplayVideo" :src="replay.url" controls playsinline class="replay" @play="video?.pause()" />
+                  </template>
+                  <button v-else-if="['WORD','EXCEL'].includes(m.material_type)" class="text-link" @click="saveOfficeFile(m)">
+                    下载{{ materialLabel(m) }}<Icon name="download" :size="14" />
+                  </button>
+                  <button v-else class="text-link" @click="openAsset(m)">
                     {{ m.material_type === 'PPT' ? '下载 / 打开课件' : '在新窗口打开附件'
                     }}<Icon name="external" :size="14" />
                   </button>
@@ -480,7 +636,7 @@ onUnmounted(() => {
                 >
                   若浏览器无法显示 PDF，请在新窗口打开附件。
                 </p>
-                <div class="material-confirm">
+                <div v-if="m.material_type !== 'VIDEO'" class="material-confirm">
                   <button
                     v-if="!preview"
                     class="btn outline"
@@ -495,17 +651,18 @@ onUnmounted(() => {
                 </div>
               </article>
               <Empty v-if="!detail.materials.length" title="讲师尚未添加课程资料" /></template
-            ><template v-if="tab === 'work'"
+            ><template v-if="tab === 'homework'"
               ><article class="material-block" v-for="a in work.assignments" :key="a.id">
                 <h3>{{ a.title }}</h3>
                 <p class="prose">{{ a.instructions }}</p>
                 <textarea
                   v-model="submissions[a.id]"
                   class="full-input"
+                  :disabled="preview"
                   placeholder="写下你的实践过程或作业内容"
                 /><button
                   class="btn section-spacer"
-                  :disabled="preview || ui.busy > 0"
+                  :disabled="preview || ui.busy > 0 || !submissions[a.id]?.trim()"
                   @click="
                     perform(async () => {
                       await api('/assignments/' + a.id + '/submissions', 'POST', {
@@ -547,10 +704,11 @@ onUnmounted(() => {
             >
               <div class="field">
                 <span>课程满意度</span
-                ><select v-model="rating">
+                ><select v-model="rating" :disabled="preview">
                   <option v-for="n in 5" :key="n" :value="n">{{ n }} 星</option></select
                 ><textarea
                   v-model="comment"
+                  :disabled="preview"
                   placeholder="你的建议，将帮助讲师改进课程。"
                   maxlength="2000"
                 />
@@ -559,6 +717,7 @@ onUnmounted(() => {
                 提交评价
               </button>
               <p class="caption section-spacer">完成课程后可提交评价，最终以服务端完成状态为准。</p>
+              <RouterLink v-if="notebook && learning?.completed" class="text-link" to="/scores?tab=rate">评价本课内训师 <Icon name="right" :size="14" /></RouterLink>
             </form>
           </div>
         </section>
@@ -599,15 +758,15 @@ onUnmounted(() => {
               ><span
                 ><b>{{ l.title }}</b
                 ><small
-                  >{{ Math.ceil(l.duration_seconds / 60) }} 分钟 ·
+                  >{{ duration(l.duration_seconds) }} ·
                   {{ progress.find((p) => p.id === l.id)?.completed ? '已完成' : '待完成' }}</small
                 ></span
               ><Icon :name="l.id === selected?.id ? 'play' : 'right'" :size="14" />
             </button>
-            <div
-              v-for="m in materials.filter((item) => item.required)"
+            <button
+              v-for="m in materials"
               :key="'material-' + m.id"
-              class="chapter material-chapter"
+              class="chapter material-chapter" @click="showMaterial(m)"
             >
               <span class="chapter-index"
                 ><Icon :name="m.acknowledged && !preview ? 'check' : 'file'" :size="15"
@@ -616,10 +775,10 @@ onUnmounted(() => {
                 ><b>{{ m.title }}</b
                 ><small
                   >{{ materialLabel(m) }} ·
-                  {{ preview ? '必读资料' : m.acknowledged ? '已确认阅读' : '待阅读确认' }}</small
+                  {{ m.material_type === 'VIDEO' ? '选看' : m.acknowledged && !preview ? '已确认阅读' : m.required ? '必读' : '选读' }}</small
                 ></span
               >
-            </div>
+            </button>
           </section>
           <section class="panel ai-panel">
             <header class="panel-head">
@@ -636,6 +795,7 @@ onUnmounted(() => {
             <form @submit.prevent="ask">
               <textarea
                 v-model="question"
+                :disabled="preview"
                 required
                 maxlength="1000"
                 placeholder="例如：本课程有哪些操作要点？"
@@ -747,12 +907,47 @@ onUnmounted(() => {
   border: 1px solid #dbe4f0;
   border-radius: 6px;
 }
-.material-chapter {
-  cursor: default;
+.lesson-now {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  background:#00274c;
+  color:white;
+  padding:14px 18px;
+  border-radius:10px 10px 0 0;
+  font-size:14px;
+}
+.lesson-now span { color:#ffcb0b; white-space:nowrap; font-weight:600; }
+.lesson-now strong { overflow-wrap:anywhere; }
+.lesson-now small { margin-left:auto; color:#cbdaec; white-space:nowrap; }
+.course-tools { scroll-margin-top:95px; }
+.course-tools .page-tabs { border-bottom:1px solid #dfebf6; gap:6px; }
+.course-tools .page-tabs button {
+  border-radius:0;
+  padding:9px 8px;
+  border-bottom:3px solid transparent;
+  color:#526881;
+  font-size:13px;
+}
+.course-tools .page-tabs .active { color:#003f98; background:none; border-bottom-color:#ffcb0b; }
+.replay { display:block; width:100%; max-height:390px; background:#00274c; border-radius:8px; }
+.player-layout > *, .player-layout .panel { min-width:0; }
+.player-layout .caption, .player-layout .chapter small, .player-layout .player-status { color:#596f89; font-size:12px; }
+.player-layout .chapter b { color:#355477; font-size:13px; overflow-wrap:anywhere; }
+.player-layout .chapter-index b { color:#003f98; }
+.player-layout .chapter.active .chapter-index b { color:white; }
+.player-layout .chapter.active > span:nth-child(2) b { color:#003f98; font-weight:700; }
+.player-layout .chapter:hover { background:#f4f8ff; }
+.player-layout .ai-panel textarea,.player-layout .ai-panel .btn { font-size:13px; }
+.course-tools .material-block { scroll-margin-top:100px; }
+@media (max-width:620px) {
+  .course-tools .page-tabs { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); }
+  .course-tools .page-tabs button { padding-inline:3px; }
+  .player-layout .player-status { flex-wrap:wrap; }
 }
 .video-frame {
   background: #001c3c;
-  border-radius: 9px;
+  border-radius: 0 0 9px 9px;
   overflow: hidden;
   aspect-ratio: 16/9;
   display: flex;
@@ -878,7 +1073,7 @@ onUnmounted(() => {
 }
 @media (max-width: 1050px) {
   .player-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0,1fr);
   }
   .player-layout > aside {
     display: grid;

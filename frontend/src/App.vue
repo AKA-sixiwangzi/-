@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter, isNavigationFailure, NavigationFailureType } from 'vue-router'
 import { session, ui, perform, switchDemo, logout, api, demo } from './lib/api.js'
 import Icon from './components/Icon.vue'
+import AcademyNav from './components/AcademyNav.vue'
 const route = useRoute(),
   router = useRouter(),
   mobile = ref(false),
@@ -100,6 +101,13 @@ async function leave() {
 </script>
 <template>
   <RouterView v-if="route.path === '/login'" />
+  <div v-else-if="session.mode==='demo'" class="academy-shell">
+    <AcademyNav :unread="unread" :manager-id="managerDemoId()" @switch="persona"/>
+    <main class="page-main">
+      <RouterView :key="route.fullPath + '-' + session.demoId + '-' + session.mode" />
+    </main>
+    <footer class="campus-footer"><span>旭能学院　·　企业学习平台</span><span>V2.0 评审版　 /　仅本地演示，数据不进入正式培训档案</span></footer>
+  </div>
   <div v-else class="app-shell">
     <div v-if="mobile" class="nav-shade" @click="mobile = false" />
     <aside class="sidebar" :class="{ open: mobile }">

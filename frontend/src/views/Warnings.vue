@@ -151,7 +151,7 @@ async function submit() {
       <dt>当前状态</dt>
       <dd><Status :value="detail.warning.status" /></dd>
       <dt>关联人员 / 课程</dt>
-      <dd>员工 {{ detail.warning.user_id }} / 课程 {{ detail.warning.course_id }}</dd>
+      <dd>员工 {{ detail.warning.user_id }} / {{ detail.warning.attempt_id ? "答卷 " + detail.warning.attempt_id : "课程 " + detail.warning.course_id }}</dd>
       <dt>风险证据</dt>
       <dd>{{ detail.warning.evidence }}</dd>
       <dt>关联会话</dt>
