@@ -1,3 +1,4 @@
+import { stageAccess } from './stage-access.js'
 // Local review workspace. Only return the current learner's private notes and the
 // discussion for one published course. No backend endpoint is assumed here.
 function authorize(state, userId, courseId) {
@@ -8,6 +9,8 @@ function authorize(state, userId, courseId) {
     !state.enrollments.some((e) => e.user_id === userId && e.course_id === courseId)
   )
     throw new Error('只有已获授权的学员可以使用本课程的笔记和讨论。')
+  const lock = stageAccess(state, userId).courseLocks.get(courseId)
+  if (lock) throw new Error(lock.stage_lock)
   if (state.attempts.some((a) => a.user_id === userId && a.status === 'IN_PROGRESS'))
     throw new Error('考试进行中，暂时不能使用笔记和讨论。')
   return learner

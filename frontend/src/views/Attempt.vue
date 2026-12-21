@@ -1,12 +1,13 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, onBeforeRouteLeave } from 'vue-router'
-import { api, perform, toast, ui } from '../lib/api.js'
+import { api, perform, toast, ui, session } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import LoadState from '../components/LoadState.vue'
 import Status from '../components/Status.vue'
+import AttemptReview from '../components/AttemptReview.vue'
 const route = useRoute(),
   id = route.params.id,
   data = ref(null),
@@ -66,7 +67,7 @@ async function submit() {
     if (failed.size) throw new Error('还有未保存的答案，请先重试保存。')
     data.value = await api('/attempts/' + id + '/submit', 'POST')
     confirm.value = false
-  }, '已交卷，成绩以最终阅卷结果为准')
+  }, session.mode === 'demo' ? '' : '已交卷，成绩以最终阅卷结果为准')
 }
 async function tick() {
   now.value = Date.now()
@@ -129,19 +130,25 @@ function exitExamScreen() {
   }
 }
 watch(active, (value) => {
-  if (!value) {
+  if (session.mode === 'demo') ui.activeAttemptId = value ? id : null
+  if (value) {
+    now.value = Date.now()
+    timer = setInterval(tick, 1000)
+  } else {
+    clearInterval(timer)
     confirm.value = false
     exitExamScreen()
+    if (session.mode === 'demo') window.scrollTo(0, 0)
   }
 })
 onMounted(() => {
-  timer = setInterval(tick, 1000)
   document.addEventListener('visibilitychange', visibility)
   document.addEventListener('fullscreenchange', screenChange)
   window.addEventListener('blur', windowBlur)
   window.addEventListener('focus', windowFocus)
 })
 onUnmounted(() => {
+  if (ui.activeAttemptId === id) ui.activeAttemptId = null
   clearInterval(timer)
   document.removeEventListener('visibilitychange', visibility)
   document.removeEventListener('fullscreenchange', screenChange)
@@ -156,7 +163,9 @@ onBeforeRouteLeave(
 <template>
   <div v-if="active && focusMode" class="exam-focus" />
   <LoadState :loading="loading" :error="error" @retry="reload"
-    ><template v-if="data"
+    >
+    <AttemptReview v-if="session.mode === 'demo' && data && !active" :data="data" />
+    <template v-else-if="data"
       ><div class="page-heading">
         <div>
           <p class="eyebrow">FOCUS & DO YOUR BEST</p>

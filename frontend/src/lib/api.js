@@ -49,8 +49,9 @@ export const session = reactive({
   token: tokenStorage.getItem('xuri-review-token') || '',
   apiBase: safeStorage.getItem('xuri-review-api-base') || '/api',
 })
-export const ui = reactive({ toasts: [], busy: 0 })
+export const ui = reactive({ toasts: [], busy: 0, activeAttemptId: null })
 export function toast(message, type = 'success') {
+  if (ui.toasts.some(t => t.message === message && t.type === type)) return
   const id = Date.now() + Math.random()
   ui.toasts.push({ id, message, type })
   setTimeout(() => (ui.toasts = ui.toasts.filter((t) => t.id !== id)), 4500)
@@ -69,8 +70,11 @@ export async function perform(fn, success) {
   }
 }
 export async function api(path, method = 'GET', body) {
-  if (session.mode === 'demo')
-    return demo.dispatch(path, { method, body: body || {}, userId: session.demoId })
+  if (session.mode === 'demo') {
+    // Mirror a JSON request, including nested arrays from reactive form controls.
+    const payload = body == null ? {} : JSON.parse(JSON.stringify(body))
+    return demo.dispatch(path, { method, body: payload, userId: session.demoId })
+  }
   const headers = {}
   if (session.token) headers.Authorization = 'Bearer ' + session.token
   if (body !== undefined && !(body instanceof FormData))

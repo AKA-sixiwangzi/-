@@ -142,7 +142,7 @@ async function apply() {
       Server后，在本页切换后端模式；开发代理默认连接 localhost:8080/training/api。
     </p>
     <p class="caption section-spacer">
-      版本 1.0 · Vue 3 / SSM / SQL Server · 主题 #003f98 + #ffcb0b
+      {{ session.mode === 'demo' ? 'V2.1 评审版' : 'V1.3' }} · Vue 3 / SSM / SQL Server · 主题 #003f98 + #ffcb0b
     </p>
   </section>
   <Modal v-if="reset" title="重置演示数据" @close="reset = false"

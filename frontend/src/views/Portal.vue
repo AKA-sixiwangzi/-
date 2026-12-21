@@ -16,21 +16,26 @@ const state=shallowRef(demo.read()), uid=session.demoId
 const query=ref(String(route.query.q||'')), category=ref(''), condition=ref(''), slide=ref(0)
 const tab=ref(['work','notes','saved'].includes(route.query.tab)?route.query.tab:'mine')
 const library=computed(()=>academicCatalog(state.value,uid))
-const mine=computed(()=>library.value.filter(c=>c.joined).sort((a,b)=>Number(a.complete)-Number(b.complete)||b.updated-a.updated))
+const mine=computed(()=>library.value.filter(c=>c.joined).sort((a,b)=>
+  Number(!!a.stage_lock)-Number(!!b.stage_lock)||Number(a.complete)-Number(b.complete)||b.updated-a.updated))
+const available=computed(()=>library.value.filter(c=>!c.stage_lock))
+const openMine=computed(()=>mine.value.filter(c=>!c.stage_lock))
+const nextLock=computed(()=>mine.value.find(c=>c.stage_lock))
 const saved=computed(()=>library.value.filter(c=>c.saved))
-const current=computed(()=>library.value.find(c=>c.id===Number(route.params.id)))
-const featured=computed(()=>['solar','safety','ai'].map(t=>library.value.find(c=>c.tone===t)).filter(Boolean))
-const focus=computed(()=>featured.value[slide.value]||library.value[0])
-const categories=computed(()=>[...new Set(library.value.map(c=>c.category))])
-const selected=computed(()=>study?(tab.value==='saved'?saved.value:mine.value):library.value)
+const current=computed(()=>available.value.find(c=>c.id===Number(route.params.id)))
+const featured=computed(()=>['solar','safety','ai'].map(t=>available.value.find(c=>c.tone===t)).filter(Boolean))
+const focus=computed(()=>featured.value[slide.value]||available.value[0])
+const categories=computed(()=>[...new Set((home?available.value:library.value).map(c=>c.category))])
+const selected=computed(()=>study?(tab.value==='saved'?saved.value:mine.value):home?available.value:library.value)
 const items=computed(()=>searchCatalog(selected.value,query.value,category.value,condition.value))
 const completed=computed(()=>mine.value.filter(c=>c.complete).length)
-const resume=computed(()=>mine.value.find(c=>!c.complete&&c.percent>0)||mine.value.find(c=>!c.complete))
+const resume=computed(()=>openMine.value.find(c=>!c.complete&&c.percent>0)||openMine.value.find(c=>!c.complete))
 const points=computed(()=>learnerPoints(state.value,uid))
 const activeExam=computed(()=>state.value.attempts.some(a=>a.user_id===uid&&a.status==='IN_PROGRESS'&&a.deadline_ms>Date.now()))
 const work=computed(()=>mine.value.flatMap(c=>c.assignments.map(a=>({...a,c,submission:state.value.submissions.find(sub=>sub.assignment_id===a.id&&sub.user_id===uid)}))))
-const notes=computed(()=>(state.value.studyNotes||[]).filter(n=>n.user_id===uid).map(n=>({...n,c:mine.value.find(c=>c.id===n.course_id)})).filter(n=>n.c))
-const exams=computed(()=>state.value.exams.filter(e=>e.userIds.includes(uid)&&!state.value.attempts.some(a=>a.user_id===uid&&a.exam_id===e.id&&(a.passed||a.status==='PENDING_GRADE'))))
+const notes=computed(()=>(state.value.studyNotes||[]).filter(n=>n.user_id===uid).map(n=>({...n,c:openMine.value.find(c=>c.id===n.course_id)})).filter(n=>n.c))
+const exams=computed(()=>state.value.exams.filter(e=>e.userIds.includes(uid)&&
+ !e.courseIds.some(id=>mine.value.some(c=>c.id===id&&c.stage_lock))&&Date.parse(e.end_at)>Date.now()&&!state.value.attempts.some(a=>a.user_id===uid&&a.exam_id===e.id&&(a.passed||a.status==='PENDING_GRADE'))))
 const myPlan=computed(()=>state.value.plans.filter(p=>p.status==='PUBLISHED'&&p.userIds.includes(uid)).sort((a,b)=>Date.parse(a.due_at)-Date.parse(b.due_at))[0])
 const nickname=session.me.user.display_name
 const sectors=computed(()=>[
@@ -114,6 +119,11 @@ function studyTab(key){tab.value=key;clear();router.replace({path:'/study',query
           <div class="resume-progress"><div class="progress"><i :style="{width:resume.percent+'%'}"/></div><b>{{resume.percent}}%</b></div>
           <RouterLink class="btn full" :to="'/courses/'+resume.id"><Icon name="play" :size="16"/>{{label(resume)}}</RouterLink>
         </template>
+        <template v-else-if="nextLock">
+          <h3>下一步 · 阶段通关</h3>
+          <small class="stage-hint">{{nextLock.stage_lock}}</small>
+          <RouterLink class="btn full" :to="'/paths?path='+nextLock.locked_path_id"><Icon name="route" :size="16"/>查看通关任务</RouterLink>
+        </template>
         <template v-else><p class="course-meta">暂时没有待完成课程，可以自主选修。</p><RouterLink class="btn full" to="/courses">去课程中心</RouterLink></template>
       </aside>
      </div>
@@ -125,7 +135,12 @@ function studyTab(key){tab.value=key;clear();router.replace({path:'/study',query
     </template>
     <div v-if="study" class="study-heading">
       <div><h1>我的学习</h1><p>已完成 {{completed}} / {{mine.length}} 门　·　{{points}} 学习积分</p></div>
-      <div class="btn-row"><RouterLink class="btn white" to="/dashboard">学习工作台</RouterLink><RouterLink class="btn" to="/results">培训成果</RouterLink></div>
+      <nav class="study-tools" aria-label="我的学习服务">
+        <RouterLink class="btn white" to="/dashboard"><Icon name="home" :size="16"/>学习工作台</RouterLink>
+        <RouterLink class="btn white" to="/offline-training"><Icon name="teach" :size="17"/>线下培训与出勤</RouterLink>
+        <RouterLink class="btn white" to="/scores"><Icon name="trend" :size="16"/>学习积分榜</RouterLink>
+        <RouterLink class="btn" to="/results"><Icon name="award" :size="16"/>培训成果</RouterLink>
+      </nav>
     </div>
     <div v-if="study" class="tabs page-tabs">
       <button v-for="[v,t] in [['mine','我的课程'],['work','课后作业'],['notes','学习笔记'],['saved','收藏课程']]" :key="v" :class="{active:v===tab}" @click="studyTab(v)">{{t}}</button>
@@ -169,6 +184,15 @@ function studyTab(key){tab.value=key;clear();router.replace({path:'/study',query
      </section>
      <div class="class-grid">
       <article v-for="c in items" :key="c.id" class="class-tile">
+        <template v-if="c.stage_lock">
+          <div class="covered-tile"><Cover :course="c"/><span><Icon name="lock" :size="17"/>阶段未解锁</span></div>
+          <div class="class-info">
+            <h3>{{c.title}}</h3>
+            <p>{{c.stage_lock}}</p>
+            <footer><span>{{c.format}}</span><RouterLink :to="'/paths?path='+c.locked_path_id">查看解锁条件 →</RouterLink></footer>
+          </div>
+        </template>
+        <template v-else>
         <RouterLink :to="'/intro/'+c.id" :aria-label="'介绍：'+c.title"><Cover :course="c"/></RouterLink>
         <button class="collect" :class="{saved:c.saved}" :aria-label="(c.saved?'取消收藏':'收藏')+c.title" :aria-pressed="c.saved" @click="save(c)"><Icon name="bookmark" :size="16"/></button>
         <div class="class-info">
@@ -177,6 +201,7 @@ function studyTab(key){tab.value=key;clear();router.replace({path:'/study',query
           <footer><span :class="{free:!c.joined}">{{c.complete?'已完成':c.joined?'学习进度 '+c.percent+'%':'自主选修'}}</span>
           <RouterLink :to="c.joined?'/courses/'+c.id:'/intro/'+c.id">{{c.joined?label(c):'查看课程'}} →</RouterLink></footer>
         </div>
+        </template>
       </article>
      </div>
      <div v-if="!items.length" class="panel">
@@ -191,3 +216,35 @@ function studyTab(key){tab.value=key;clear();router.replace({path:'/study',query
   </template>
 </div>
 </template>
+<style scoped>
+.stage-hint { font-size:13px; color:#54708f; }
+.covered-tile { position:relative; }
+.covered-tile span {
+  position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+  gap:7px; background:#09234199; color:#fff; font-size:14px; font-weight:600;
+}
+@media(max-width:600px) { .covered-tile span{font-size:12px} }
+.study-tools {
+  display: flex;
+  gap: 10px;
+}
+.study-tools .btn {
+  font-size: 13px;
+  gap: 7px;
+}
+.study-tools .white svg {
+  color: var(--blue);
+}
+.study-tools .white:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+@media (max-width: 880px) {
+  .study-heading { flex-wrap: wrap; }
+  .study-tools { width: 100%; display: grid; grid-template-columns: repeat(4, 1fr); }
+  .study-tools .btn { padding: 10px 4px; }
+}
+@media (max-width: 610px) {
+  .study-tools { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+}
+</style>

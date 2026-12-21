@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { api, session, perform } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
 import { dateText } from '../lib/rules.js'
@@ -8,13 +9,29 @@ import Status from '../components/Status.vue'
 import LoadState from '../components/LoadState.vue'
 import Empty from '../components/Empty.vue'
 import Modal from '../components/Modal.vue'
+const route = useRoute()
+const router = useRouter()
+const tabs = [
+  ['courses', '课程记录'],
+  ['exams', '考试成绩'],
+  ['certificates', '培训证书'],
+  ['wrong', '错题复习'],
+  ['warnings', '我的异常记录'],
+  ['offline', '线下参训'],
+]
+function selectTab(key) {
+  tab.value = key
+  if (session.mode === 'demo') {
+    router.replace({ path: '/results', query: key === 'courses' ? {} : { tab: key } })
+  }
+}
 const data = ref({ summary: {}, courses: [] }),
   certificates = ref([]),
   exams = ref([]),
   wrong = ref([]),
   warnings = ref([]),
   offline = ref({ records: [], credited_hours: 0, attended_sessions: 0 }),
-  tab = ref('courses'),
+  tab = ref(tabs.some(([key]) => key === route.query.tab) ? route.query.tab : 'courses'),
   appeal = ref(null),
   note = ref('')
 const { loading, error, reload } = useLoad(
@@ -88,17 +105,10 @@ const attempts = computed(() =>
     </section>
     <div class="tabs page-tabs">
       <button
-        v-for="[key, label] in [
-          ['courses', '课程记录'],
-          ['exams', '考试成绩'],
-          ['certificates', '培训证书'],
-          ['wrong', '错题复习'],
-          ['warnings', '我的异常记录'],
-          ['offline', '线下参训'],
-        ]"
+        v-for="[key, label] in tabs"
         :key="key"
         :class="{ active: tab === key }"
-        @click="tab = key"
+        @click="selectTab(key)"
       >
         {{ label }}
       </button>
@@ -123,6 +133,12 @@ const attempts = computed(() =>
               <td>{{ dateText(c.completed_at) }}</td>
               <td>
                 <span v-if="c.status==='ARCHIVED'">历史结果 · 已归档</span>
+                <RouterLink
+                  v-else-if="c.stage_lock"
+                  :to="{ path: '/paths', query: { path: c.locked_path_id } }"
+                  class="text-link"
+                  :title="c.stage_lock"
+                >查看解锁条件</RouterLink>
                 <RouterLink v-else :to="'/courses/' + c.id" class="text-link">{{
                   c.completed ? '复习课程' : '继续学习'
                 }}</RouterLink>
@@ -133,7 +149,7 @@ const attempts = computed(() =>
       </div>
       <Empty v-else title="你的学习记录，从这里开始" /></template
     ><template v-if="tab === 'exams'"
-      ><div v-if="attempts.length" class="table-wrap">
+      ><div v-if="attempts.length" class="table-wrap" :class="{ 'attempt-history': session.mode === 'demo' }">
         <table>
           <thead>
             <tr>
@@ -142,15 +158,27 @@ const attempts = computed(() =>
               <th>得分</th>
               <th>结果</th>
               <th>状态</th>
+              <th v-if="session.mode === 'demo'">操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="a in attempts" :key="a.id">
-              <td>{{ a.title }}</td>
-              <td>{{ a.attempt_no }}</td>
-              <td>{{ a.score ?? '—' }}</td>
+              <td><strong>{{ a.title }}</strong></td>
+              <td>第 {{ a.attempt_no }} 次</td>
+              <td>{{ a.score == null ? '—' : a.score + ' 分' }}</td>
               <td>{{ a.status === 'GRADED' ? (a.passed ? '已通过' : '未通过') : '待判定' }}</td>
               <td><Status :value="a.status" /></td>
+              <td v-if="session.mode === 'demo'">
+                <RouterLink
+                  v-if="a.status === 'GRADED' || a.status === 'PENDING_GRADE'"
+                  class="text-link"
+                  :to="{ path: '/attempt/' + a.id, query: { from: 'results' } }"
+                >查看作答详情 <Icon name="right" :size="14" /></RouterLink>
+                <RouterLink v-else-if="a.status === 'IN_PROGRESS'" class="text-link" to="/exams">
+                  返回考试中心
+                </RouterLink>
+                <span v-else>—</span>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -307,6 +335,31 @@ const attempts = computed(() =>
   >
 </template>
 <style scoped>
+.attempt-history .text-link {
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 600;
+}
+@media (max-width: 720px) {
+  .attempt-history table, .attempt-history tbody { display: block; }
+  .attempt-history thead { display: none; }
+  .attempt-history tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 16px;
+    padding: 16px;
+  }
+  .attempt-history tr + tr { border-top: 1px solid var(--line); }
+  .attempt-history td { padding: 0; border: 0; }
+  .attempt-history td:first-child {
+    width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+  }
+  .attempt-history td:last-child { margin-left: auto; }
+}
 .offline-personal-summary {
   display: flex;
   align-items: center;

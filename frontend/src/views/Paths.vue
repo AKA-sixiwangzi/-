@@ -62,7 +62,8 @@ function setDepartmentMode(all) {
 }
 const { loading, error, reload } = useLoad(async () => {
   ;[rows.value, org.value] = await Promise.all([api('/paths'), api('/organization')])
-  if (rows.value.length) detail.value = await api('/paths/' + rows.value[0].id)
+  const initial = rows.value.find(row => row.id === Number(route.query.path)) || rows.value[0]
+  if (initial) detail.value = await api('/paths/' + initial.id)
   if (manage.value)
     [courses.value, users.value] = await Promise.all([api('/courses'), api('/admin/users')])
 })
@@ -169,6 +170,7 @@ async function submit() {
         <button
           v-else
           class="btn yellow"
+          :disabled="!detail.stages.length || !detail.stages.every(t => t.unlocked && t.passed)"
           @click="
             perform(
               () => api('/paths/' + detail.path.id + '/certificate', 'POST'),
@@ -187,7 +189,7 @@ async function submit() {
           :class="{ locked: !item.unlocked && !manage }"
         >
           <div class="stage-number">
-            <Icon v-if="item.passed" name="check" :size="23" /><Icon
+            <Icon v-if="item.unlocked && item.passed" name="check" :size="23" /><Icon
               v-else-if="!item.unlocked && !manage"
               name="lock"
               :size="20"
@@ -202,13 +204,21 @@ async function submit() {
               <span class="tag">{{
                 manage
                   ? '阶段 ID ' + item.stage.id
-                  : item.passed
+                  : item.unlocked && item.passed
                     ? '已通关'
                     : item.unlocked
                       ? '当前阶段'
                       : '完成前序阶段后解锁'
               }}</span>
             </header>
+            <div v-if="!manage && !item.unlocked" class="locked-summary">
+              <Icon name="lock" :size="16"/>
+              <div>
+                <strong>{{ item.stage_lock || '请先通过前序阶段' }}</strong>
+                <span>通关后开放 {{ item.courses.length }} 门课程<span v-if="item.exams.length">、{{ item.exams.length }} 场考试</span></span>
+              </div>
+            </div>
+            <template v-else>
             <div class="stage-courses">
               <RouterLink v-for="c in item.courses" :key="c.id" :to="'/courses/' + c.id"
                 ><span class="stage-course-icon"><Icon name="book" :size="20" /></span>
@@ -221,10 +231,11 @@ async function submit() {
             </div>
             <div class="stage-exams" v-for="e in item.exams" :key="e.id">
               <Icon name="exam" :size="17" /><span>{{ e.title }}</span
-              ><RouterLink to="/exams" class="text-link"
+              ><RouterLink :to="session.mode === 'demo' ? '/exams?exam=' + e.id : '/exams'" class="text-link"
                 >{{ e.passed ? '已通过' : '前往考试中心' }}<Icon name="right" :size="13"
               /></RouterLink>
             </div>
+            </template>
           </section>
         </article></div></template
     ><Empty
@@ -529,6 +540,17 @@ async function submit() {
   margin-top: 10px;
   z-index: 1;
 }
+.locked-summary {
+  display:flex;
+  gap:12px;
+  align-items:center;
+  color:#536e8a;
+  background:#f4f7fb;
+  padding:14px 16px;
+  border-radius:8px;
+  font-size:13px;
+}
+.locked-summary > div { display:flex; flex-wrap:wrap; gap:6px 18px; }
 .locked .stage-number {
   background: #eef2f7;
   color: #a8b5c7;
@@ -562,12 +584,12 @@ async function submit() {
   flex: 1;
 }
 .stage-courses h3 {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 500;
 }
 .stage-courses small {
-  font-size: 10px;
-  color: #9dabc0;
+  font-size: 12px;
+  color: #60748c;
   display: block;
   margin-top: 5px;
 }
@@ -578,11 +600,15 @@ async function submit() {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 11px;
-  color: #8399b5;
+  font-size: 13px;
+  color: #465f7e;
   margin-top: 17px;
 }
 .stage-exams .text-link {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--blue);
+  flex-shrink: 0;
   margin-left: auto;
 }
 @media (max-width: 1000px) {

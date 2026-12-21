@@ -1,5 +1,6 @@
+import { stageAccess } from './stage-access.js'
 import { createRouter, createWebHashHistory } from 'vue-router'
-import { session, loadMe, toast } from './api.js'
+import { session, loadMe, toast, demo } from './api.js'
 import Home from '../views/Home.vue'
 import Courses from '../views/Courses.vue'
 import Player from '../views/Player.vue'
@@ -93,6 +94,17 @@ router.beforeEach(async (to) => {
   if (!session.me) return '/login'
   if (session.mode === 'api' && session.me.user?.must_change_password && to.path !== '/settings') return '/settings'
   if (to.meta.review && session.mode!=='demo') return '/'
+  if (session.mode === 'demo' && /^\/(courses|intro)\//.test(to.path)) {
+    const state = demo.read()
+    const courseId = Number(to.params.id)
+    const lock = stageAccess(state, session.demoId).courseLocks.get(courseId)
+    const preview = to.query.preview === '1' && (session.me.roles.includes('ADMIN') ||
+      state.courses.some(c => c.id === courseId && c.owner_id === session.demoId))
+    if (lock && !preview) {
+      toast(lock.stage_lock, 'error')
+      return { path: '/paths', query: { path: lock.locked_path_id }, replace: true }
+    }
+  }
   if (to.meta.roles && !to.meta.roles.some((r) => session.me.roles.includes(r))) {
     toast('当前身份无权访问该工作区', 'error')
     return '/'

@@ -3,6 +3,8 @@ import { ref, computed, watch } from 'vue'
 import { api, download, session, perform, ui } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
 import { dateText } from '../lib/rules.js'
+import { matchesSearch, readPaper } from '../lib/paper-management.js'
+import ExamScheduler from '../components/ExamScheduler.vue'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import Status from '../components/Status.vue'
@@ -14,7 +16,9 @@ const courses = ref([]),
   papers = ref([]),
   exams = ref([]),
   grading = ref([]),
-  learners = ref([]),
+  paperQuery = ref(''),
+  activePaper = ref(null),
+  scheduling = ref(false),
   tab = ref('questions'),
   selectedIds = ref([]),
   dialog = ref(''),
@@ -35,16 +39,52 @@ const { loading, error, reload } = useLoad(async () => {
   if (courseId.value) await loadCourse()
 })
 async function loadCourse() {
-  ;[questions.value, learners.value] = await Promise.all([
-    api('/courses/' + courseId.value + '/questions'),
-    api('/courses/' + courseId.value + '/learners'),
-  ])
+  questions.value = await api('/courses/' + courseId.value + '/questions')
   selectedIds.value = []
 }
 watch(courseId, (n, o) => {
   if (o && n !== o) void perform(loadCourse)
 })
-function open(type, p) {
+const courseName = (id) => courses.value.find((c) => c.id === id)?.title || '课程 #' + id
+const paperList = computed(() =>
+  papers.value.map((p) => {
+    const paper = p.items ? readPaper(p) : p
+    return {
+      ...paper,
+      sources: paper.courseIds?.map(courseName).join('、'),
+      examCount: exams.value.filter((e) => e.paper_id === p.id).length,
+    }
+  }),
+)
+const matchingPapers = computed(() =>
+  paperList.value.filter((p) => matchesSearch(paperQuery.value, p.title, '#' + p.id, p.sources)),
+)
+async function viewPaper(id, schedule = false) {
+  await perform(async () => {
+    const paper = paperList.value.find((p) => p.id === id)
+    if (session.mode === 'api') {
+      const detail = await api('/papers/' + id)
+      activePaper.value = readPaper(detail.paper, detail.questions)
+    } else {
+      if (!paper) throw Error('暂无此试卷的查看权限')
+      activePaper.value = paper
+    }
+    scheduling.value = schedule
+  })
+}
+async function publishPaper(p) {
+  await perform(async () => {
+    await api('/papers/' + p.id + '/publish', 'POST')
+    activePaper.value = null
+    await reload()
+  }, '试卷已发布')
+}
+async function scheduled() {
+  activePaper.value = null
+  tab.value = 'exams'
+  await reload()
+}
+function open(type) {
   dialog.value = type
   if (type === 'question')
     form.value = {
@@ -58,19 +98,6 @@ function open(type, p) {
       explanation: '',
     }
   if (type === 'paper') form.value = { title: '' }
-  if (type === 'exam')
-    form.value = {
-      title: p?.title + ' · 考核',
-      paperId: p?.id,
-      stageId: null,
-      startAt: '',
-      endAt: '',
-      durationMinutes: 30,
-      passScore: 80,
-      maxAttempts: 2,
-      prerequisiteCourseIds: courseId.value ? [courseId.value] : [],
-      userIds: [],
-    }
 }
 async function submit() {
   await perform(async () => {
@@ -100,16 +127,10 @@ async function submit() {
         scores = selectedIds.value.map((_, i) => Math.floor(100 / n) + (i === 0 ? 100 % n : 0))
       await api('/papers', 'POST', {
         title: form.value.title,
-        questionIds: selectedIds.value,
+        questionIds: [...selectedIds.value],
         scores,
       })
     }
-    if (dialog.value === 'exam')
-      await api('/exams', 'POST', {
-        ...form.value,
-        startAt: new Date(form.value.startAt + '+08:00').toISOString(),
-        endAt: new Date(form.value.endAt + '+08:00').toISOString(),
-      })
     dialog.value = ''
     await reload()
   }, '已保存')
@@ -195,7 +216,12 @@ const parsedQuestions = computed(() =>
         {{ label }}
       </button>
     </div>
-    <select v-model="courseId" aria-label="关联课程">
+    <label v-if="tab === 'papers'" class="search-input paper-search">
+      <Icon name="search" :size="16" />
+      <input v-model="paperQuery" type="search" aria-label="搜索试卷"
+        :placeholder="session.mode === 'demo' ? '搜索试卷名称、编号或课程' : '搜索试卷名称或编号'" />
+    </label>
+    <select v-if="tab === 'questions'" v-model="courseId" aria-label="关联课程">
       <option :value="null">选择关联课程</option>
       <option v-for="c in courses" :key="c.id" :value="c.id">{{ c.title }}</option>
     </select>
@@ -311,41 +337,39 @@ const parsedQuestions = computed(() =>
       <p v-if="session.mode === 'demo'" class="notice gold">
         xlsx模板下载与实际文件解析需要后端模式。演示中可以在题库选题，创建并发布试卷。
       </p>
-      <div class="table-wrap" v-if="papers.length">
+      <div class="table-wrap paper-list" v-if="matchingPapers.length">
         <table>
-          <thead>
-            <tr>
-              <th>试卷 ID / 名称</th>
-              <th>状态</th>
-              <th>操作</th>
-            </tr>
-          </thead>
+          <thead><tr>
+            <th>试卷名称与关联课程</th>
+            <th v-if="session.mode === 'demo'">题量 / 总分</th>
+            <th>考试安排</th>
+            <th>状态</th>
+            <th>操作</th>
+          </tr></thead>
           <tbody>
-            <tr v-for="p in papers" :key="p.id">
+            <tr v-for="p in matchingPapers" :key="p.id">
               <td>
-                <strong>#{{ p.id }} {{ p.title }}</strong>
+                <button class="paper-name" @click="viewPaper(p.id)">
+                  <Icon name="file" :size="17" />{{ p.title }}
+                </button>
+                <p class="paper-meta">#{{ p.id }}<template v-if="p.sources"> · {{ p.sources }}</template></p>
               </td>
+              <td v-if="session.mode === 'demo'">{{ p.items.length }} 题 / {{ p.total }} 分</td>
+              <td>{{ p.examCount }} 场</td>
               <td><Status :value="p.published ? 'PUBLISHED' : 'DRAFT'" /></td>
               <td>
                 <div class="actions">
-                  <button
-                    v-if="!p.published"
-                    class="text-link"
-                    @click="
-                      perform(async () => {
-                        await api('/papers/' + p.id + '/publish', 'POST')
-                        await reload()
-                      }, '试卷已发布')
-                    "
-                  >
-                    发布试卷</button
-                  ><button v-else class="text-link" @click="open('exam', p)">安排关联考试</button>
+                  <button class="btn white small" @click="viewPaper(p.id)">查看详情</button>
+                  <button v-if="!p.published" class="btn small" :disabled="ui.busy > 0"
+                    @click="publishPaper(p)">发布试卷</button>
+                  <button v-else class="btn small" @click="viewPaper(p.id, true)">安排关联考试</button>
                 </div>
               </td>
             </tr>
           </tbody>
         </table>
       </div>
+      <Empty v-else-if="papers.length" title="没有匹配的试卷" text="试试其他关键词，或清空搜索框。" />
       <Empty v-else title="暂无试卷" text="在课程题库选择审核后的题目，即可创建试卷。" /></template
     ><template v-if="tab === 'exams'"
       ><div class="notice section-spacer">
@@ -359,7 +383,7 @@ const parsedQuestions = computed(() =>
               <th>关联试卷</th>
               <th>时长 / 及格线</th>
               <th>开放时间</th>
-              <th>最大次数</th>
+              <th>重考规则</th>
             </tr>
           </thead>
           <tbody>
@@ -367,10 +391,14 @@ const parsedQuestions = computed(() =>
               <td>
                 <strong>#{{ e.id }} {{ e.title }}</strong>
               </td>
-              <td>#{{ e.paper_id }}</td>
+              <td>
+                <button class="paper-name" @click="viewPaper(e.paper_id)">
+                  {{ papers.find((p) => p.id === e.paper_id)?.title || '试卷 #' + e.paper_id }}
+                </button>
+              </td>
               <td>{{ e.duration_minutes }} 分钟 / {{ e.pass_score }} 分</td>
               <td>{{ dateText(e.start_at) }} — {{ dateText(e.end_at) }}</td>
-              <td>{{ e.max_attempts }}</td>
+              <td>{{ session.mode === 'demo' ? '开放期内可重考至通过' : '最多 ' + e.max_attempts + ' 次' }}</td>
             </tr>
           </tbody>
         </table>
@@ -402,14 +430,45 @@ const parsedQuestions = computed(() =>
         title="暂无待人工阅卷的试卷"
         text="含主观题的提交进入此队列，全部评分后才发布最终成绩。" /></template></LoadState
   ><Modal
+    v-if="activePaper"
+    :key="scheduling"
+    :title="scheduling ? '安排课程关联考试' : '试卷详情'"
+    wide
+    @close="activePaper = null"
+  >
+    <ExamScheduler v-if="scheduling" :paper="activePaper" :courses="courses"
+      @cancel="activePaper = null" @saved="scheduled" />
+    <div v-else class="paper-preview">
+      <header>
+        <div>
+          <h2>{{ activePaper.title }}</h2>
+          <p>#{{ activePaper.id }} · {{ activePaper.items.length }} 道题 · 共 {{ activePaper.total }} 分</p>
+        </div>
+        <Status :value="activePaper.published ? 'PUBLISHED' : 'DRAFT'" />
+      </header>
+      <article v-for="(q, index) in activePaper.items" :key="q.id">
+        <div class="question-meta">
+          <b>{{ index + 1 }} / {{ activePaper.items.length }}　{{ q.label }}</b>
+          <span>{{ q.score }} 分</span>
+          <span>{{ courseName(q.course_id) }}</span>
+        </div>
+        <h3>{{ q.stem }}</h3>
+        <p v-for="(option, key) in q.options" :key="key">{{ key }}. {{ option }}</p>
+        <div class="key">
+          <p><b>{{ q.type === 'TEXT' ? '参考答案' : '正确答案' }}</b>　{{ q.answer }}</p>
+          <p v-if="q.explanation"><b>解析</b>　{{ q.explanation }}</p>
+        </div>
+      </article>
+      <footer class="form-actions">
+        <button class="btn white" @click="activePaper = null">返回列表</button>
+        <button v-if="activePaper.published" class="btn" @click="scheduling = true">安排关联考试</button>
+        <button v-else class="btn" :disabled="ui.busy > 0" @click="publishPaper(activePaper)">发布试卷</button>
+      </footer>
+    </div>
+  </Modal>
+  <Modal
     v-if="dialog"
-    :title="
-      dialog === 'question'
-        ? '手动录入题目'
-        : dialog === 'paper'
-          ? '创建固定试卷'
-          : '安排课程关联考试'
-    "
+    :title="dialog === 'question' ? '手动录入题目' : '创建固定试卷'"
     wide
     @close="dialog = ''"
     ><form @submit.prevent="submit">
@@ -447,63 +506,6 @@ const parsedQuestions = computed(() =>
           <label class="field span-2"
             ><span>试卷名称</span
             ><input v-model="form.title" required maxlength="200" /></label></template
-        ><template v-if="dialog === 'exam'"
-          ><label class="field span-2"
-            ><span>考试名称</span><input v-model="form.title" required maxlength="200" /></label
-          ><label class="field"
-            ><span>开放时间</span
-            ><input v-model="form.startAt" type="datetime-local" required /></label
-          ><label class="field"
-            ><span>关闭时间</span
-            ><input v-model="form.endAt" type="datetime-local" required /></label
-          ><label class="field"
-            ><span>考试时长（分钟）</span
-            ><input
-              v-model.number="form.durationMinutes"
-              type="number"
-              required
-              min="1"
-              max="480" /></label
-          ><label class="field"
-            ><span>合格分数</span
-            ><input v-model.number="form.passScore" type="number" required min="1" /></label
-          ><label class="field"
-            ><span>最大尝试次数</span
-            ><input
-              v-model.number="form.maxAttempts"
-              type="number"
-              required
-              min="1"
-              max="10" /></label
-          ><label class="field"
-            ><span>关联阶段 ID（可选）</span
-            ><input
-              v-model.number="form.stageId"
-              type="number"
-              min="1"
-              placeholder="非路线考试留空"
-          /></label>
-          <div class="field span-2">
-            <span>必须先完成的课程</span>
-            <div class="check-list">
-              <label v-for="c in courses" :key="c.id"
-                ><input v-model="form.prerequisiteCourseIds" type="checkbox" :value="c.id" />{{
-                  c.title
-                }}</label
-              >
-            </div>
-          </div>
-          <div class="field span-2">
-            <span>参加考试的员工（当前课程学员）</span>
-            <div class="check-list">
-              <label v-for="u in learners" :key="u.id"
-                ><input v-model="form.userIds" type="checkbox" :value="u.id" />{{
-                  u.display_name
-                }}</label
-              >
-            </div>
-            <small v-if="!learners.length">本课程尚无学员，请先由管理员分配学习任务。</small>
-          </div></template
         >
       </div>
       <footer class="form-actions">
@@ -575,6 +577,57 @@ const parsedQuestions = computed(() =>
   >
 </template>
 <style scoped>
+.paper-search input { width: 228px; font-size: 13px; }
+.paper-search:focus-within { outline: 2px solid #b6d0ff; }
+.paper-name {
+  color: var(--blue);
+  font-weight: 600;
+  font-size: 14px;
+  background: none;
+  display: inline-flex;
+  gap: 8px;
+  text-align: left;
+  align-items: center;
+  padding: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.paper-name:hover { text-decoration: underline; }
+.paper-list td, .paper-preview p { font-size: 13px; }
+.paper-list td:first-child { white-space: normal; max-width: 360px; }
+.paper-list td:last-child { width: 1%; }
+.paper-list th, .paper-list .btn { font-size: 12px; }
+.paper-list tr:hover { background: #f8fbff; }
+.paper-meta { color: #607996; font-size: 12px; margin-top: 6px; overflow-wrap: anywhere; }
+.paper-preview { overflow-wrap: anywhere; }
+.paper-preview header {
+  background: #eef5ff;
+  border-left: 4px solid var(--yellow);
+  padding: 14px 16px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+}
+.paper-preview header span { flex-shrink: 0; }
+.paper-preview article { padding: 20px 0; }
+.paper-preview article + article { border-top: 1px solid var(--line); }
+.paper-preview h3 { margin-top: 10px; white-space: pre-wrap; }
+.paper-preview p { margin-top: 5px; line-height: 1.7; color: #405b75; white-space: pre-wrap; }
+.paper-preview .question-meta { display: flex; gap: 8px 14px; flex-wrap: wrap; font-size: 12px; color: #5b718e; }
+.paper-preview .question-meta b, .key b { color: var(--blue); }
+.key { margin-top: 12px; padding: 6px 12px 10px; background: #f5f8fc; border-radius: 8px; }
+.paper-preview .form-actions { margin-top: 0; }
+@media (max-width: 780px) {
+  .paper-search, .paper-search input { width: 100%; }
+  .paper-list table, .paper-list tbody { display: block; }
+  .paper-list thead { display: none; }
+  .paper-list tr { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 16px; }
+  .paper-list tr + tr { border-top: 1px solid var(--line); }
+  .paper-list td { border: 0; padding: 0; }
+  .paper-list td:first-child, .paper-list td:last-child { width: 100%; max-width: none; }
+}
 .ai-draft-controls {
   margin-left: auto;
   flex-shrink: 0;

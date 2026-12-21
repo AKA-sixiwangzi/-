@@ -15,15 +15,22 @@ const links=computed(()=>[
   ['/','学院首页'],['/courses','课程中心'],['/study','我的学习'],['/paths','成长路线'],['/plans','培训计划'],['/exams','考试中心']
 ])
 const groups=computed(()=>[
-  ['学习与成长', [['/dashboard','home','学习工作台'],['/courses','book','课程中心'],['/study','folder','我的学习'],['/paths','route','成长路线'],['/plans','calendar','培训计划'],['/offline-training','teach','线下参训']]],
+  ['学习与成长', [['/dashboard','home','学习工作台'],['/courses','book','课程中心'],['/study','folder','我的学习'],['/paths','route','成长路线'],['/plans','calendar','培训计划'],['/offline-training','teach','线下培训与出勤']]],
   ['学习记录', [['/exams','exam','考试中心'],['/study?tab=work','list','课后作业'],['/study?tab=notes','file','学习笔记'],['/study?tab=saved','bookmark','收藏课程'],['/results','award','培训成果与证书'],['/scores','trend','学习积分榜']]],
   ['共创与服务', [['/creation','plus','我的课程创作'],['/needs','send','新课需求'],['/messages','bell','消息中心'],['/settings','settings','运行与账户设置']]],
   ...(teaching.value ? [['授课与考核',[['/teaching','teach','我的课程 · 授课工作台'],['/teaching/plans','calendar','讲师培训计划'],['/assessment','exam','题库、考试与阅卷'],['/scores?tab=teacher','chart','内训师得分']]]] : []),
   ...(admin.value ? [['组织发展部',[['/company','chart','公司培训看板'],['/archive','layers','全部课程与版本'],['/manage/plans','calendar','计划管理与评审'],['/manage/paths','route','成长路线管理'],['/learning-requests','book','加课申请与授权'],['/reviews','shield','课程与资料审核'],['/warnings','warning','预警中心'],['/users','users','组织与人员']]]] :
     manager.value ? [['我的部门',[['/company','chart','部门培训看板'],['/learning-requests','book','加课申请与授权']]]] : [])
 ])
-const study=computed(()=> ['/study','/dashboard','/results','/scores','/offline-training'].includes(route.path))
-const exam=computed(()=>route.path.startsWith('/attempt/'))
+const studyPage=computed(()=> ['/dashboard','/results','/scores','/offline-training'].includes(route.path))
+const attempt=computed(()=>route.path.startsWith('/attempt/'))
+const exam=computed(()=>attempt.value && ui.activeAttemptId===route.params.id)
+const activePage=computed(()=>{
+  if (attempt.value) return route.query.from==='results'?'/study':'/exams'
+  if (studyPage.value) return '/study'
+  if (/^\/(courses|intro)\//.test(route.path)) return '/courses'
+  return route.path
+})
 watch(()=>[route.fullPath,session.demoId],()=>{panel.value?.close();keyword.value=route.query.q||''},{immediate:true})
 function submit(){router.push({path:'/courses',query:keyword.value.trim()?{q:keyword.value.trim()}:{}})}
 </script>
@@ -36,7 +43,7 @@ function submit(){router.push({path:'/courses',query:keyword.value.trim()?{q:key
     </RouterLink>
     <nav v-if="!exam" class="campus-nav" aria-label="主导航">
       <RouterLink v-for="[path,label] in links" :key="path" :to="path"
-       :class="{isHere:route.path===path || (path==='/courses'&&/^\/(courses|intro)\//.test(route.path)) || (path==='/study'&&study)}">{{label}}</RouterLink>
+       :class="{isHere:activePage===path}">{{label}}</RouterLink>
     </nav>
     <div v-else class="focus-label">考试进行中　·　退出页面不会停止计时</div>
     <div class="campus-profile" v-if="!exam">
@@ -65,6 +72,9 @@ function submit(){router.push({path:'/courses',query:keyword.value.trim()?{q:key
     </div>
   </div>
 </header>
+<nav v-if="studyPage" class="study-return" aria-label="学习页面导航">
+  <RouterLink class="btn outline" to="/study"><Icon name="arrow" :size="16"/>返回我的学习</RouterLink>
+</nav>
 <dialog ref="panel" class="all-apps" @click.self="panel.close()">
  <div>
   <div class="panel-head"><h2>全部功能</h2><button class="icon-btn" aria-label="关闭全部功能" @click="panel.close()"><Icon name="x"/></button></div>
@@ -77,3 +87,16 @@ function submit(){router.push({path:'/courses',query:keyword.value.trim()?{q:key
  </div>
 </dialog>
 </template>
+<style scoped>
+.study-return {
+  width: 94%;
+  max-width: 1350px;
+  margin: 18px auto 0;
+}
+.study-return .btn {
+  min-height: 35px;
+  padding: 7px 13px;
+  font-size: 13px;
+}
+.study-return svg { transform: rotate(180deg); }
+</style>

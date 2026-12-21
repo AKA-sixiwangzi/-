@@ -1,7 +1,7 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { api, perform, ui, toast } from '../lib/api.js'
+import { api, perform, ui, toast, session } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
 import { dateText } from '../lib/rules.js'
 import Icon from '../components/Icon.vue'
@@ -10,6 +10,7 @@ import LoadState from '../components/LoadState.vue'
 import Empty from '../components/Empty.vue'
 const route = useRoute(),
   router = useRouter(),
+  review = session.mode === 'demo',
   selected = computed(() => String(route.query.exam || '')),
   fullScreenAvailable = !!document.fullscreenEnabled && !!document.documentElement.requestFullscreen,
   rows = ref([]),
@@ -18,9 +19,45 @@ const route = useRoute(),
     ['all', '全部考试'],
     ['READY', '可参加'],
     ['LEARNING_REQUIRED', '待完成学习'],
+    ...(review ? [['PENDING_GRADE', '待阅卷']] : []),
     ['COMPLETED', '已通过'],
   ]
-const { loading, error, reload } = useLoad(async () => (rows.value = await api('/exams')))
+let refreshTimer
+const { loading, error, reload } = useLoad(async () => {
+  const exams = await api('/exams')
+  if (!review) {
+    rows.value = exams
+    return
+  }
+  const now = Date.now()
+  const transitions = []
+  rows.value = exams.map(row => {
+    const start = Date.parse(row.exam.start_at)
+    const end = Date.parse(row.exam.end_at)
+    transitions.push(start, end)
+    const history = row.attempts
+      .filter(attempt => attempt.status !== 'IN_PROGRESS')
+      .sort((a, b) => b.attempt_no - a.attempt_no)
+    const active = row.attempts.find(attempt => attempt.status === 'IN_PROGRESS')
+    if (active) transitions.push(active.deadline_ms)
+    let zone = row.zone
+    if (['READY', 'RETAKE', 'LEARNING_REQUIRED', 'IN_PROGRESS'].includes(zone)) {
+      if (now < start) zone = '未到开放时间'
+      else if (now >= end) zone = '已结束'
+    }
+    return { ...row, zone, history }
+  })
+  clearTimeout(refreshTimer)
+  const next = Math.min(...transitions.filter(time => time > now))
+  if (Number.isFinite(next)) refreshTimer = setTimeout(reload, Math.min(next - now + 50, 2147483647))
+})
+onUnmounted(() => clearTimeout(refreshTimer))
+function scoreLabel(attempt) {
+  return attempt.score == null ? '待阅卷' : attempt.score + ' 分 · ' + (attempt.passed ? '已通过' : '未通过')
+}
+function submittedAt(attempt) {
+  return attempt.submitted_at_ms ? dateText(new Date(attempt.submitted_at_ms).toISOString()) : ''
+}
 const filtered = computed(() =>
   rows.value.filter(
     (e) => (!selected.value || selected.value === String(e.exam.id)) && (
@@ -77,7 +114,8 @@ async function start(e, focus = false) {
         {{ title }}
       </button>
     </div>
-    <span class="caption">前置课程、阶段和开放时间由后端核验</span>
+    <span v-if="review" class="caption">开放期内未通过可不限次数补考，待阅卷时请先等候成绩。</span>
+    <span v-else class="caption">前置课程、阶段和开放时间由后端核验</span>
   </div>
   <LoadState :loading="loading" :error="error" @retry="reload"
     ><div class="exam-grid section-spacer" v-if="filtered.length">
@@ -95,21 +133,47 @@ async function start(e, focus = false) {
         </p>
         <div class="exam-prerequisites">
           <h3>关联学习课程</h3>
+          <div v-if="review && e.stage_lock" class="locked">
+            <Icon name="lock" :size="15"/><span>{{ e.stage_lock }}</span>
+            <RouterLink :to="e.path_id ? '/paths?path=' + e.path_id : '/paths'">查看成长路线</RouterLink>
+          </div>
+          <div v-else-if="!e.prerequisites.length">无需先修课程</div>
           <div v-for="c in e.prerequisites" :key="c.id">
             <Icon :name="c.completed ? 'success' : 'lock'" :size="15" /><span>{{ c.title }}</span
-            ><RouterLink v-if="!c.completed" :to="'/courses/' + c.id"
+            ><RouterLink v-if="review && !c.completed && !e.stage_lock && c.stage_lock" to="/paths">查看成长路线</RouterLink>
+            <small v-else-if="review && !c.completed && e.stage_lock">待解锁</small>
+            <RouterLink v-else-if="!c.completed" :to="'/courses/' + c.id"
               >去学习<Icon name="right" :size="12" /></RouterLink
             ><small v-else>已完成</small>
           </div>
         </div>
-        <footer>
+        <section v-if="review && e.history.length" class="history">
+          <div class="latest">
+            <span>第 {{ e.history[0].attempt_no }} 次</span>
+            <b>{{ scoreLabel(e.history[0]) }}</b>
+            <RouterLink :to="'/attempt/' + e.history[0].id">查看作答详情 <Icon name="right" :size="14" /></RouterLink>
+          </div>
+          <details v-if="e.history.length > 1">
+            <summary>更早的作答（{{ e.history.length - 1 }}）</summary>
+            <div class="previous">
+              <RouterLink v-for="attempt in e.history.slice(1)" :key="attempt.id" :to="'/attempt/' + attempt.id">
+                <span>第 {{ attempt.attempt_no }} 次</span>
+                <time>{{ submittedAt(attempt) }}</time>
+                <b>{{ scoreLabel(attempt) }}</b>
+                <span>查看详情</span>
+              </RouterLink>
+            </div>
+          </details>
+        </section>
+        <footer v-if="!review || ['READY', 'RETAKE', 'IN_PROGRESS'].includes(e.zone)">
           <button
             v-if="fullScreenAvailable && ['READY', 'RETAKE', 'IN_PROGRESS'].includes(e.zone)"
             class="btn small outline"
             :disabled="ui.busy > 0"
             @click="start(e, true)"
           ><Icon name="shield" :size="15" />全屏答题</button>
-          <span>剩余 {{ Math.max(0, e.exam.max_attempts - e.attempts.length) }} 次机会</span
+          <span v-if="review">{{ e.zone === 'IN_PROGRESS' ? '作答计时中' : '未通过可重考' }}</span>
+          <span v-else>剩余 {{ Math.max(0, e.exam.max_attempts - e.attempts.length) }} 次机会</span
           ><button
             class="btn small"
             :disabled="ui.busy > 0 || !['READY', 'RETAKE', 'IN_PROGRESS'].includes(e.zone)"
@@ -143,7 +207,9 @@ async function start(e, focus = false) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
+  align-items: start;
 }
+.exam-card { min-width: 0; overflow-wrap: anywhere; }
 .exam-card header {
   display: flex;
   align-items: center;
@@ -165,7 +231,8 @@ async function start(e, focus = false) {
   margin-bottom: 15px;
 }
 .exam-card > .caption {
-  font-size: 10px;
+  color: var(--muted);
+  font-size: 12px;
   margin: 15px 0;
 }
 .exam-prerequisites {
@@ -175,32 +242,32 @@ async function start(e, focus = false) {
   margin-top: 18px;
 }
 .exam-prerequisites h3 {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 500;
-  color: #9aa9bc;
+  color: #58708b;
   margin-bottom: 13px;
 }
 .exam-prerequisites > div {
   display: flex;
   gap: 8px;
   align-items: center;
-  color: #8ba2bf;
-  font-size: 11px;
+  color: #58708b;
+  font-size: 12px;
   margin-top: 13px;
 }
 .exam-prerequisites > div > span {
   flex: 1;
-  color: #6f86a3;
+  color: #58708b;
 }
 .exam-prerequisites a {
   display: flex;
   align-items: center;
-  font-size: 9px;
+  font-size: 12px;
   gap: 3px;
-  color: #3a70b2;
+  color: var(--blue);
 }
 .exam-prerequisites small {
-  font-size: 9px;
+  font-size: 12px;
 }
 .exam-card footer {
   flex-wrap: wrap;
@@ -211,9 +278,21 @@ async function start(e, focus = false) {
   border-top: 1px solid #e8edf4;
   padding-top: 19px;
   margin-top: 20px;
-  font-size: 10px;
-  color: #9cabc0;
+  font-size: 12px;
+  color: #58708b;
 }
+.exam-prerequisites .locked > span { color: #885800; }
+.history { margin-top: 18px; font-size: 13px; }
+.latest, .history a { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.history a { color: var(--blue); font-weight: 550; }
+.latest a { gap: 3px; margin-left: auto; }
+.latest > span, .history summary, .history time { color: var(--muted); }
+.history summary { cursor: pointer; margin-top: 10px; font-size: 12px; }
+.history b { color: var(--navy); }
+.previous { max-height: 174px; overflow: auto; }
+.previous a { border-top: 1px solid var(--line); padding: 10px 2px; font-size: 12px; }
+.previous a span:last-child { margin-left: auto; }
+.history a:hover, .exam-prerequisites a:hover { text-decoration: underline; }
 @media (max-width: 950px) {
   .exam-grid {
     grid-template-columns: 1fr;

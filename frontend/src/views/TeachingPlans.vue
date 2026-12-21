@@ -1,8 +1,8 @@
 <script setup>
 import PlanReview from '../components/PlanReview.vue'
 import PlanRoster from '../components/PlanRoster.vue'
-import { ref, computed, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { ref, computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { api, perform, ui, session } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
 import { dateText } from '../lib/rules.js'
@@ -10,33 +10,60 @@ import Icon from '../components/Icon.vue'
 import LoadState from '../components/LoadState.vue'
 import Empty from '../components/Empty.vue'
 import Status from '../components/Status.vue'
-const route = useRoute(),
-  rows = ref([]),
-  detail = ref(null),
-  learnerId = ref(null)
+const route = useRoute()
+const router = useRouter()
+const rows = ref([])
+const detail = ref(null)
+const learnerId = ref(null)
+const applications = ref(null)
+const canApply = computed(() => session.mode === 'demo'
+  && session.me.roles.includes('INSTRUCTOR') && !session.me.roles.includes('ADMIN'))
+const isDetail = computed(() => 'plan' in route.query)
+const selectedPlan = computed(() => rows.value.find(p => p.id === Number(route.query.plan)))
+
+// Both the list and an individual plan are addressable, including from the company dashboard.
+// Keep filters only on the current history entries, without putting names in the URL.
+const owner = session.mode + '-' + session.me.user.id
+const saved = window.history.state?.teachingPlans
+const initial = saved?.owner === owner ? saved : {}
+const search = ref(initial.search ?? '')
+const filter = ref(initial.filter ?? '')
+const showApplications = ref(initial.showApplications ?? false)
+const listState = computed(() => ({
+  teachingPlans: { owner, search: search.value, filter: filter.value, showApplications: showApplications.value },
+}))
+async function openPlan(id) {
+  const state = listState.value
+  // Store the same filters for browser Back and the explicit return link.
+  await router.replace({ path: route.path, state, force: true })
+  await router.push({ path: route.path, query: { plan: id }, state })
+}
+const now = ref(Date.now())
 const { loading, error, reload } = useLoad(async () => {
+  applications.value?.refresh()
   rows.value = await api('/teaching/plans')
-  const selected =
-    rows.value.find((p) => p.id === detail.value?.plan.id) ||
-    rows.value.find((p) => p.id === Number(route.query.plan)) ||
-    rows.value[0]
-  detail.value = selected ? await api('/teaching/plans/' + selected.id) : null
+  now.value = Date.now()
+  detail.value = null
+  if (isDetail.value && selectedPlan.value)
+    detail.value = await api('/teaching/plans/' + selectedPlan.value.id)
   learnerId.value = null
 })
-async function choose(id) {
-  await perform(async () => {
-    const next = await api('/teaching/plans/' + id)
-    detail.value = next
-    learnerId.value = null
-  })
+const timestamp = (v) => Date.parse(/(?:Z|[+-]\d\d:\d\d)$/.test(v) ? v : v + 'Z')
+function status(plan) {
+  if (plan.status === 'DRAFT') return '草稿'
+  if (plan.status !== 'PUBLISHED' || timestamp(plan.due_at) <= now.value) return '已结束'
+  return timestamp(plan.start_at) > now.value ? '未开始' : '进行中'
 }
-watch(
-  () => route.query.plan,
-  (id) => {
-    if (id && rows.value.some((p) => p.id === Number(id))) choose(Number(id))
-  },
-)
-const selectedPlan = computed(() => rows.value.find((p) => p.id === detail.value?.plan.id))
+const ownerName = p => p.responsible_name || '员工 #' + (p.responsible_user_id ?? p.owner_id)
+const visiblePlans = computed(() => {
+  const query = search.value.trim().toLowerCase()
+  return rows.value.filter(plan => {
+    if (![plan.title, ownerName(plan)].join(' ').toLowerCase().includes(query)) return false
+    if (filter.value === '待评阅') return plan.pending_grade > 0
+    return !filter.value || status(plan) === filter.value
+  })
+})
+const progress = p => p.assigned_tasks ? Math.round(100 * (p.completed_tasks || 0) / p.assigned_tasks) : 0
 const visibleLearners = (course) =>
   course.learners.filter((u) => learnerId.value == null || u.id === learnerId.value)
 const visibleExamResults = (exam) =>
@@ -69,33 +96,88 @@ async function remind() {
 }
 </script>
 <template>
-  <div class="page-heading">
-    <div>
-      <p class="eyebrow">TRAINING PLAN FOLLOW-UP</p>
-      <h1>授课计划与跟进看板</h1>
-      <p>按培训计划、参训人员和课程，查看教学任务与培训结果。</p>
+  <div class="page-heading teaching-heading">
+    <div v-if="isDetail">
+      <RouterLink class="text-link back-link" :to="{path:'/teaching/plans', state:listState}">
+        <Icon name="arrow" :size="16" />返回计划列表
+      </RouterLink>
+      <h1>培训计划详情</h1>
     </div>
-    <div class="btn-row"><RouterLink to="/offline-training" class="btn white">线下场次与出勤</RouterLink><button class="btn white" @click="reload"><Icon name="refresh" :size="16" />刷新</button></div>
+    <div v-else>
+      <p class="eyebrow">TRAINING PLANS</p>
+      <h1>讲师培训计划</h1>
+      <p>选择计划查看学员达成情况、考试成绩、作业与出勤。</p>
+    </div>
+    <div class="btn-row" :class="{'list-actions':canApply && !isDetail}">
+      <RouterLink to="/offline-training" class="btn white">线下场次与出勤</RouterLink>
+      <button class="btn white" :disabled="loading" @click="reload"><Icon name="refresh" :size="16" />刷新</button>
+      <template v-if="canApply && !isDetail">
+        <button class="btn outline" :aria-expanded="showApplications" aria-controls="plan-applications"
+          @click="showApplications = !showApplications">我的申请 {{ applications?.requestCount || 0 }}
+          <Icon name="down" :size="14" />
+        </button>
+        <button class="btn yellow" @click="applications.open()">
+          <Icon name="plus" :size="16" />新建培训计划
+        </button>
+      </template>
+    </div>
   </div>
-  <PlanReview v-if="session.mode==='demo' && session.me.roles.includes('INSTRUCTOR') && !session.me.roles.includes('ADMIN')" />
-  <p class="notice">
-    计划负责人可查看整项计划；内训师查看自己课程的参训情况。成绩中的“待人工阅卷”和“待评价”会单独显示。
-  </p>
+  <div v-if="canApply && !isDetail" v-show="showApplications" id="plan-applications">
+    <PlanReview ref="applications" embedded @open-plan="openPlan" @submitted="showApplications=true" />
+  </div>
   <LoadState :loading="loading" :error="error" @retry="reload">
-    <div v-if="rows.length" class="tabs page-tabs">
-      <button
-        v-for="plan in rows"
-        :key="plan.id"
-        :class="{ active: detail?.plan.id === plan.id }"
-        @click="choose(plan.id)"
-      >
-        {{ plan.title }}
+    <section v-if="!isDetail" class="panel plan-list">
+      <header class="list-toolbar">
+        <h2>计划列表 <small>{{ visiblePlans.length }} 项</small></h2>
+        <div class="list-filters">
+          <label class="search-input">
+            <Icon name="search" :size="16" />
+            <input type="search" v-model="search" aria-label="搜索计划名称或负责人" placeholder="搜索计划名称或负责人" />
+          </label>
+          <select v-model="filter" aria-label="筛选计划">
+            <option value="">全部计划</option>
+            <option v-for="scope in ['进行中','未开始','已结束','草稿','待评阅']" :key="scope">{{scope}}</option>
+          </select>
+        </div>
+      </header>
+      <div v-if="visiblePlans.length" class="plan-grid list-head" aria-hidden="true">
+        <span>培训计划</span><span>培训时间</span><span>课程与人员</span>
+        <span>课程任务进度</span><span>待评阅</span><span>操作</span>
+      </div>
+      <button v-for="plan in visiblePlans" :key="plan.id" class="plan-grid plan-item" @click="openPlan(plan.id)">
+        <span class="identity">
+          <span class="calendar-icon"><Icon name="calendar" :size="21" /></span>
+          <span>
+            <strong>{{ plan.title }}</strong>
+            <small><span class="phase" :data-status="status(plan)">{{ status(plan) }}</span>
+              {{ plan.mode ? plan.mode + ' · ' : '' }}负责人 {{ ownerName(plan) }}
+            </small>
+          </span>
+        </span>
+        <span class="time-range">{{ dateText(plan.start_at) }} 至 <span>{{ dateText(plan.due_at) }}</span></span>
+        <span class="size">{{ plan.course_count }} 门课 · {{ plan.member_count }} 人</span>
+        <span class="task-count">
+          <template v-if="plan.mode === '线下'">按出勤跟进</template>
+          <template v-else-if="plan.assigned_tasks">
+            <span><small>课程任务 </small>{{ plan.completed_tasks }} / {{ plan.assigned_tasks }} 项</span>
+            <span class="meter"><span :style="{width: progress(plan)+'%'}" /></span>
+          </template>
+          <span v-else>暂无课程任务</span>
+        </span>
+        <span class="pending" :class="{ attention: plan.pending_grade }"><small>待评阅 </small>{{ plan.pending_grade || 0 }} 项</span>
+        <span class="open-label">查看详情<Icon name="right" :size="16" /></span>
       </button>
-    </div>
-    <template v-if="detail">
+      <Empty v-if="!rows.length" title="暂无需要跟进的培训计划"
+        text="成为计划负责人或课程加入培训计划后，可在这里查看教学与培训结果。" />
+      <Empty v-else-if="!visiblePlans.length" title="没有匹配的培训计划" text="尝试其他名称、负责人或计划状态。">
+        <button class="btn outline" @click="search='';filter=''">清空筛选</button>
+      </Empty>
+      <p v-if="rows.length" class="list-note">计划负责人可查看整项计划，内训师只看自己课程的参训情况。课程任务按每人每门课计一项。</p>
+    </section>
+    <template v-else-if="detail">
       <section class="panel follow-banner">
         <div>
-          <span class="tag">{{ detail.plan.status === 'DRAFT' ? '计划草稿' : '培训计划' }}</span>
+          <span class="tag">{{ status(detail.plan) }}{{ detail.plan.mode ? ' · '+detail.plan.mode : '' }}</span>
           <h2>{{ detail.plan.title }}</h2>
           <p>
             负责人：{{
@@ -129,7 +211,7 @@ async function remind() {
           <small>参训人员</small><strong>{{ detail.members.length }}<span>人</span></strong>
         </article>
         <article class="panel">
-          <small>已完成人课任务</small
+          <small>已完成课程任务</small
           ><strong
             >{{
               selectedPlan?.completed_tasks ??
@@ -310,15 +392,89 @@ async function remind() {
           >
         </div>
         <p v-if="!detail.offline_sessions?.length" class="caption">本计划暂无线下培训安排。</p>
-      </section> </template
-    ><Empty
-      v-else
-      title="暂无需要跟进的培训计划"
-      text="成为计划负责人或课程加入培训计划后，可在这里查看教学与培训结果。"
-    />
+      </section>
+    </template>
+    <Empty v-else title="无法查看此计划" text="计划不存在或当前账号没有查看权限，请返回列表选择其他计划。" />
   </LoadState>
 </template>
 <style scoped>
+.teaching-heading {
+  flex-wrap: wrap;
+}
+.teaching-heading > div > p:last-child, .list-note { color: #60748d }
+.back-link { margin-bottom: 8px; font-size: 13px; color: var(--blue) }
+.back-link :deep(svg) { transform: rotate(180deg) }
+.plan-list { padding: 0; border-radius: 13px; container: plans / inline-size }
+.list-toolbar, .list-filters, .identity, .open-label, .calendar-icon { display: flex; align-items: center }
+.list-toolbar { justify-content: space-between; gap: 14px; padding: 20px 24px; flex-wrap: wrap }
+.list-toolbar h2 small { color: #61768f; margin-left: 7px; font-size: 13px; font-weight: 400 }
+.list-filters { gap: 10px; max-width: 100% }
+.list-filters select, .list-filters input { font-size: 13px; height: 39px }
+.list-filters label { min-width: 0; flex: 1 }
+.list-filters label:focus-within { outline: 2px solid #84b3ff }
+.list-filters input { width: 215px; min-width: 0 }
+.plan-grid {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(190px, 2fr) minmax(120px, 1.1fr) minmax(95px, 1fr) minmax(110px, 1fr) 75px 82px;
+  width: 100%;
+  gap: 18px;
+  padding: 0 24px;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  color: #35506f;
+}
+.list-head { background: #f4f7fc; font-size: 12px; padding-block: 12px; color: #58708e }
+.plan-item { background: white; padding-block: 21px; border-bottom: 1px solid var(--line) }
+.plan-item:hover, .plan-item:focus-visible { background: #f7faff; box-shadow: inset 4px 0 var(--yellow) }
+.identity { gap: 13px }
+.identity strong { font-size: 15px; color: var(--navy) }
+.calendar-icon {
+  background: #eaf2ff;
+  border-radius: 10px;
+  justify-content: center;
+  width: 43px;
+  height: 43px;
+  color: var(--blue);
+  flex: none;
+}
+.identity small { display: block; margin-top: 5px; color: #657994; font-size: 12px }
+.phase { display: inline-block; color: #526782; background: #eef2f6; border-radius: 5px; padding: 1px 7px; margin-right: 6px }
+.phase[data-status="进行中"] { color: #007054; background: #e6f8f2 }
+.phase[data-status="未开始"] { color: var(--blue); background: #eaf2ff }
+.time-range span { display: block }
+.meter { display: block; height: 5px; border-radius: 5px; background: #e5edf8; margin-top: 6px; max-width: 128px }
+.meter span { display: block; height: 100%; border-radius: inherit; background: var(--blue) }
+.task-count small, .pending small { display: none }
+.attention { color: #935900; font-weight: 600 }
+.open-label { color: var(--blue); font-weight: 600; gap: 4px }
+.list-note { padding: 16px 24px; font-size: 12px; line-height: 1.7 }
+.follow-banner { overflow-wrap: anywhere }
+@container plans (max-width: 900px) {
+  .list-head { display: none }
+  .plan-item { grid-template-columns: 1fr 1fr 1fr auto; gap: 12px }
+  .identity { grid-column: span 2 }
+  .time-range { grid-column: span 2; text-align: right }
+  .time-range span { display: inline }
+  .task-count small, .pending small { display: inline; font-size: inherit }
+  .meter { display: none }
+}
+@media (max-width: 520px) {
+  .list-actions { display: grid; width: 100%; grid-template-columns: repeat(2, 1fr) }
+}
+@container plans (max-width: 655px) {
+  .list-toolbar, .plan-item { padding: 16px }
+  .list-filters { width: 100% }
+  .list-filters select { flex: none }
+  .plan-item { grid-template-columns: 1fr auto; gap: 10px; font-size: 12px }
+  .time-range { text-align: left }
+  .size { grid-column: 1; grid-row: 3 }
+  .pending { grid-column: 2; grid-row: 3 }
+  .list-note { padding: 14px 16px }
+}
+
 .follow-banner {
   padding: 25px;
   display: flex;

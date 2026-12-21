@@ -1,3 +1,4 @@
+import { passFirstStage } from './fixtures.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createDemo } from '../src/lib/demo.js'
@@ -41,6 +42,8 @@ test('选修加入与阅读确认可重试，学习成果及积分只计一次',
 
 test('私人笔记按用户隔离，讨论在同课学员间共享，未授权人不能访问',()=>{
   const {db}=demoApp()
+  passFirstStage(db,7)
+  passFirstStage(db,9)
   const state=db.read()
   updateRoom(state,7,1,{kind:'note',text:'笔记',seconds:3,lessonId:10})
   updateRoom(state,7,1,{kind:'post',text:'话题'})

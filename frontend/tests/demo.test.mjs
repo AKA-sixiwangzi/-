@@ -1,3 +1,4 @@
+import { passFirstStage } from './fixtures.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createDemo } from '../src/lib/demo.js'
@@ -82,7 +83,8 @@ test('服务端式截止时间约束和考试期间答疑禁用', () => {
   assert.equal(call('/attempts/' + attempt.id).attempt.status, 'GRADED')
 })
 test('单次拖动只记事件，频繁向前跳播才形成预警', () => {
-  const { call, advance } = fixture()
+  const { db, call, advance } = fixture()
+  passFirstStage(db)
   const { sessionId } = call('/lessons/12/sessions', 'POST')
   const event = (seq, pos, type) =>
     call('/learning/sessions/' + sessionId + '/events', 'POST', {
@@ -101,7 +103,8 @@ test('单次拖动只记事件，频繁向前跳播才形成预警', () => {
   assert.equal(call('/courses/1/progress').find((x) => x.id === 12).effective_seconds, 0)
 })
 test('多开播放被拒绝且提醒管理员，重复心跳不重复计时', () => {
-  const { call, advance } = fixture()
+  const { db, call, advance } = fixture()
+  passFirstStage(db)
   const { sessionId } = call('/lessons/12/sessions', 'POST')
   assert.equal(call('/lessons/12/sessions', 'POST').conflict, true)
   assert.ok(call('/warnings', 'GET', {}, 1).some((w) => w.type === 'MULTI_PLAY'))
@@ -132,7 +135,8 @@ test('预警措施可追溯，同一管理员不得自行复核关闭', () => {
   assert.equal(detail.warning.status, 'CLOSED')
 })
 test('AI演示明确标记固定示例，草稿必须审核后组卷', () => {
-  const { call } = fixture()
+  const { db, call } = fixture()
+  passFirstStage(db)
   assert.match(
     call('/courses/1/ai/ask', 'POST', { question: '要点' }).answer,
     /演示回答，未调用大模型/,

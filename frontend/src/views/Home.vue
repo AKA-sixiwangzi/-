@@ -24,7 +24,7 @@ const { loading, error, reload } = useLoad(async () => {
     api('/exams'),
     api('/paths'),
   ])
-  info.value = {...r,courses:r.courses.filter(c=>c.status!=='ARCHIVED')}
+  info.value = {...r,courses:r.courses.filter(c=>c.status!=='ARCHIVED' && !c.stage_lock)}
   plans.value = p
   exams.value = e
   progress.value = {}
@@ -42,6 +42,12 @@ const { loading, error, reload } = useLoad(async () => {
     }),
   )
   if (paths.length) path.value = await api('/paths/' + paths[0].id)
+})
+const nextTask = computed(() => {
+  const current = info.value.courses.find(c => !c.completed)
+  if (current) return '/courses/' + current.id
+  if (pending.value && path.value) return '/paths'
+  return info.value.courses.length ? '/courses/' + info.value.courses[0].id : '/courses'
 })
 const name = computed(() => session.me?.user.display_name),
   summary = computed(() => info.value.summary),
@@ -109,11 +115,7 @@ const stats = computed(() => [
         </p>
         <RouterLink
           class="btn yellow"
-          :to="
-            info.courses.length
-              ? '/courses/' + (info.courses.find((c) => !c.completed)?.id || info.courses[0].id)
-              : '/courses'
-          "
+          :to="nextTask"
           >继续我的学习<Icon name="arrow" :size="18" /></RouterLink
         ><span class="hero-footnote"><Icon name="shield" :size="13" />有效学习 · 持续成长</span>
       </div>

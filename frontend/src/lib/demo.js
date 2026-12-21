@@ -1,4 +1,5 @@
 import { approveRevision } from './academy-catalog.js'
+import { stageAccess, orderedStages } from './stage-access.js'
 import { enrichAcademy } from './electives.js'
 import { seed } from './seed.js'
 import { coverage, credit, sameChoices } from './rules.js'
@@ -255,17 +256,6 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
         )
       }
     }
-    const examsFor = (stage, u) =>
-      s.exams
-        .filter((e) => e.stage_id === stage)
-        .map((e) => ({
-          ...e,
-          passed: s.attempts.some((a) => a.exam_id === e.id && a.user_id === u && a.passed) ? 1 : 0,
-        }))
-    const stagePassed = (stage, u) =>
-      stage.courseIds.length > 0 &&
-      stage.courseIds.every((c) => done(u, c)) &&
-      examsFor(stage.id, u).every((e) => e.passed)
     const warning = (type, c, session, evidence, attemptId) => {
       const old = s.warnings.find(
         (w) =>
@@ -331,12 +321,25 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       a.passed = !pending && score >= e.pass_score
       a.submitted_at_ms = now()
     }
+    // Settle timed-out attempts before determining what the learner may enter.
+    for (const a of s.attempts) {
+      if (a.user_id === me.id && a.status === 'IN_PROGRESS' && now() >= a.deadline_ms) finish(a)
+    }
+    const access = stageAccess(s, me.id)
+    const ensureUnlocked = (courseId) => {
+      const lock = access.courseLocks.get(courseId)
+      if (lock) fail(lock.stage_lock, 403)
+    }
+    const courseTask = (c) => ({
+      ...course(c), completed: done(me.id, c) ? 1 : 0, ...access.courseLocks.get(c),
+    })
     const attemptView = (a) => {
       const e = s.exams.find((x) => x.id === a.exam_id),
         p = s.papers.find((x) => x.id === e.paper_id)
       return {
         attempt: { ...a, answers: undefined },
         exam: e,
+        path_id: access.stages.get(e.stage_id)?.path_id,
         questions: p.items.map((q) => ({
           id: q.id,
           score: q.score,
@@ -344,7 +347,14 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
           stem: q.snapshot.stem,
           options: JSON.parse(q.snapshot.options_json),
         })),
-        answers: a.answers,
+        answers: a.answers.map(({ paper_question_id, answer, score, grading_feedback }) => {
+          const awaiting = a.status === 'PENDING_GRADE' &&
+            p.items.some(q => q.id === paper_question_id && q.snapshot.type === 'TEXT')
+          return {
+            paper_question_id, answer, score: awaiting ? null : score,
+            grading_feedback: awaiting ? null : grading_feedback,
+          }
+        }),
       }
     }
     const featureContext = {
@@ -359,6 +369,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       course,
       manage,
       enrolled,
+      ensureUnlocked,
       progress,
       done,
       grant,
@@ -480,6 +491,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       result = { user_count: userIds.length, course_count: courseIds.length }
     } else if (/^\/courses\/\d+\/join$/.test(path) && method === 'POST') {
       const c=course(id)
+      ensureUnlocked(id)
       if (!c.elective || c.status!=='PUBLISHED') fail('这门课未开放自主选修',403)
       if (!enrolled(me.id,id)) {
         grant(me.id,id)
@@ -528,6 +540,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
         Object.assign(c, body, { status: 'DRAFT' })
         result = c
       } else {
+        if (!isAdmin && c.owner_id !== me.id) ensureUnlocked(id)
         if (c.status==='ARCHIVED' && !isAdmin) fail('课程已归档',403)
         if (!isAdmin && c.owner_id !== me.id && !(c.status === 'PUBLISHED' && enrolled(me.id, id)))
           fail('课程未分配或尚未发布', 403)
@@ -559,9 +572,10 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
     } else if (path === '/learning/courses')
       result = s.enrollments
         .filter((e) => e.user_id === me.id && course(e.course_id).status==='PUBLISHED')
-        .map((e) => ({ ...course(e.course_id), ...e, id: e.course_id }))
+        .map((e) => ({ ...course(e.course_id), ...e, id: e.course_id, ...access.courseLocks.get(e.course_id) }))
     else if (/^\/courses\/\d+\/progress$/.test(path)) {
       if (!enrolled(me.id, id)) fail('课程未分配', 403)
+      ensureUnlocked(id)
       result = progress(me.id, id)
     } else if (/^\/courses\/\d+\/learners$/.test(path)) {
       manage(id)
@@ -580,6 +594,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       const l = s.lessons.find((l) => l.id === id) || fail('章节不存在', 404)
       if (!enrolled(me.id, l.course_id) || course(l.course_id).status !== 'PUBLISHED')
         fail('无权学习此课程', 403)
+      ensureUnlocked(l.course_id)
       const prior = s.sessions.find(
         (t) => t.user_id === me.id && t.active && now() - t.last < 30000,
       )
@@ -606,6 +621,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
         t = s.sessions.find((t) => t.id === sid && t.user_id === me.id) || fail('会话不存在', 404),
         l = s.lessons.find((l) => l.id === t.lesson_id),
         old = s.events.find((e) => e.session === sid && e.seq === body.seq)
+      ensureUnlocked(l.course_id)
       if (old) result = { duplicate: true, event: old }
       else {
         if (!t.active) fail('会话已失效')
@@ -681,7 +697,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       if (!isAdmin && !p.userIds.includes(me.id)) fail('无权查看', 403)
       result = {
         plan: p,
-        progress: p.courseIds.map((c) => ({ ...course(c), completed: done(me.id, c) ? 1 : 0 })),
+        progress: p.courseIds.map(courseTask),
         exams: p.examIds.map((e) => ({
           ...s.exams.find((x) => x.id === e),
           passed: s.attempts.some((a) => a.exam_id === e && a.user_id === me.id && a.passed)
@@ -753,24 +769,22 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
     } else if (/^\/paths\/\d+$/.test(path)) {
       const p = s.paths.find((p) => p.id === id) || fail('路线不存在', 404)
       if (!isAdmin && !p.users.includes(me.id)) fail('无权访问', 403)
-      let unlocked = true
       result = {
         path: departmentScopeView(p, s.departments),
-        stages: p.stages.map((t) => {
-          const stage = {
+        stages: orderedStages(p).map(t => {
+          const row = access.stages.get(t.id)
+          if (!row && !isAdmin) fail('路线尚未发布', 403)
+          return {
+            ...row,
             stage: t,
-            unlocked,
-            passed: stagePassed(t, me.id),
-            courses: t.courseIds.map((c) => ({ ...course(c), completed: done(me.id, c) ? 1 : 0 })),
-            exams: examsFor(t.id, me.id),
+            courses: t.courseIds.map(courseTask),
+            exams: isAdmin ? s.exams.filter(e => e.stage_id === t.id) : row.exams,
           }
-          unlocked = unlocked && stage.passed
-          return stage
         }),
       }
     } else if (/^\/paths\/\d+\/certificate$/.test(path)) {
       const p = s.paths.find((p) => p.id === id)
-      if (!p?.users.includes(me.id) || !p.stages.every((t) => stagePassed(t, me.id)))
+      if (!p?.stages.length || !p.stages.every(t => access.stages.get(t.id)?.passed))
         fail('尚未满足全部通关要求')
       if (!s.certificates.some((c) => c.user_id === me.id && c.path_id === id))
         s.certificates.push({
@@ -786,34 +800,52 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       result = s.exams
         .filter((e) => e.userIds.includes(me.id))
         .map((e) => {
-          const attempts = s.attempts.filter((a) => a.exam_id === e.id && a.user_id === me.id),
-            prerequisites = e.courseIds.map((c) => ({
-              ...course(c),
-              completed: done(me.id, c) ? 1 : 0,
-            }))
-          let zone = prerequisites.every((c) => c.completed) ? 'READY' : 'LEARNING_REQUIRED'
-          if (attempts.some((a) => a.status === 'IN_PROGRESS')) zone = 'IN_PROGRESS'
-          else if (attempts.some((a) => a.passed)) zone = 'COMPLETED'
-          else if (attempts.some((a) => a.status === 'PENDING_GRADE')) zone = 'PENDING_GRADE'
-          else if (attempts.length)
-            zone = attempts.length < e.max_attempts ? 'RETAKE' : 'ATTEMPTS_EXHAUSTED'
-          return { exam: e, attempts, prerequisites, zone }
+          const history = s.attempts.filter(a => a.exam_id === e.id && a.user_id === me.id)
+          const attempts = history.map(({ answers, events, ...summary }) => summary)
+          const prerequisites = e.courseIds.map(courseTask)
+          const stage_lock = access.examLock(e)
+          let zone = stage_lock || prerequisites.some(c => !c.completed) ? 'LEARNING_REQUIRED' : 'READY'
+          if (attempts.some(a => a.status === 'IN_PROGRESS')) zone = 'IN_PROGRESS'
+          else if (attempts.some(a => a.passed)) zone = 'COMPLETED'
+          else if (attempts.some(a => a.status === 'PENDING_GRADE')) zone = 'PENDING_GRADE'
+          else if (attempts.length && zone === 'READY') zone = 'RETAKE'
+          const path_id = access.stages.get(e.stage_id)?.path_id ||
+            prerequisites.find(c => c.stage_lock)?.locked_path_id
+          return { exam: e, attempts, prerequisites, zone, stage_lock, path_id }
         })
     else if (path === '/exams' && method === 'POST') {
       const p = s.papers.find((p) => p.id === body.paperId) || fail('试卷不存在')
       if (!isAdmin && p.owner_id !== me.id) fail('无权管理此试卷', 403)
       if (!p.published) fail('请先发布试卷')
+      idsFor(body.prerequisiteCourseIds, '课程', 100)
+      const members = idsFor(body.userIds, '员工', 1000)
+      const courses = [...new Set(body.prerequisiteCourseIds)]
+      for (const c of courses) manage(c)
+      if (p.items.some(q => !courses.includes(q.snapshot.course_id))) fail('前置课程须覆盖试卷关联课程', 400)
+      if (members.some(user => !s.users.some(u => u.id === user && u.active)))
+        fail('请选择有效的参试人员', 400)
+      if (body.stageId != null) {
+        admin()
+        const path = s.paths.find(row => row.stages.some(t => t.id === body.stageId))
+        if (!path) fail('关联阶段不存在', 404)
+        if (path.published) fail('已发布路线不能新增阶段考试')
+      }
+      if (!(Date.parse(body.startAt) < Date.parse(body.endAt)) ||
+          !Number.isInteger(body.durationMinutes) || body.durationMinutes < 1 || body.durationMinutes > 480)
+        fail('考试时间不正确', 400)
+      if (!Number.isInteger(body.passScore) || body.passScore < 1 ||
+          body.passScore > p.items.reduce((sum, item) => sum + item.score, 0))
+        fail('请核对考试合格分数', 400)
       result = {
-        ...body,
+        title: requiredText(body.title, '考试名称'),
         id: next(s.exams),
         paper_id: body.paperId,
         owner_id: me.id,
         stage_id: body.stageId,
-        courseIds: body.prerequisiteCourseIds,
-        userIds: body.userIds,
+        courseIds: courses,
+        userIds: members,
         duration_minutes: body.durationMinutes,
         pass_score: body.passScore,
-        max_attempts: body.maxAttempts,
         start_at: body.startAt,
         end_at: body.endAt,
       }
@@ -824,23 +856,15 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       if (!e.courseIds.every((c) => done(me.id, c))) fail('请先完成前置课程')
       if (now() < Date.parse(e.start_at) || now() >= Date.parse(e.end_at))
         fail('不在考试开放时间内')
-      if (e.stage_id) {
-        const p = s.paths.find((p) => p.stages.some((t) => t.id === e.stage_id))
-        if (!p?.users.includes(me.id)) fail('未分配成长路线')
-        for (const stage of p.stages) {
-          if (stage.id === e.stage_id) break
-          if (!stagePassed(stage, me.id)) fail('请先完成前序阶段')
-        }
-      }
+      const stageLock = access.examLock(e)
+      if (stageLock) fail(stageLock, 403)
       const as = s.attempts.filter((a) => a.user_id === me.id && a.exam_id === id)
-      for (const a of as) if (a.status === 'IN_PROGRESS' && now() >= a.deadline_ms) finish(a)
       let a = as.find((a) => a.status === 'IN_PROGRESS')
       if (!a) {
         if (as.some((a) => a.passed)) fail('考试已经通过')
         if (as.some((a) => a.status === 'PENDING_GRADE')) fail('请等待阅卷')
-        if (as.length >= e.max_attempts) fail('考试次数已用完')
         a = {
-          id: 'a' + now(),
+          id: 'a' + now() + '-' + (s.attempts.length + 1),
           exam_id: id,
           user_id: me.id,
           attempt_no: as.length + 1,
@@ -1071,7 +1095,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
             .reduce((sum, x) => sum + x.end - x.start, 0),
           passed_attempts: s.attempts.filter((a) => a.user_id === me.id && a.passed).length,
         },
-        courses: es.map((e) => ({ ...course(e.course_id), ...e, id: e.course_id })),
+        courses: es.map((e) => ({ ...course(e.course_id), ...e, id: e.course_id, ...access.courseLocks.get(e.course_id) })),
       }
     } else if (path === '/dashboards/teaching')
       result = s.courses
@@ -1149,6 +1173,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
         )
     else if (/^\/courses\/\d+\/ai\/ask$/.test(path)) {
       if (!enrolled(me.id, id)) fail('课程未分配', 403)
+      ensureUnlocked(id)
       if (s.attempts.some((a) => a.user_id === me.id && a.status === 'IN_PROGRESS'))
         fail('正式考试期间暂停课程答疑')
       const m = s.materials.find((m) => m.course_id === id)
@@ -1177,6 +1202,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
     } else if (/^\/courses\/\d+\/coursework$/.test(path)) {
       const c = course(id),
         teacher = isAdmin || c.owner_id === me.id
+      if (!teacher) ensureUnlocked(id)
       if (!teacher && !enrolled(me.id, id)) fail('课程未分配', 403)
       result = {
         assignments: s.assignments.filter((a) => a.course_id === id),
@@ -1193,6 +1219,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
     } else if (/^\/assignments\/\d+\/submissions$/.test(path)) {
       const a = s.assignments.find((a) => a.id === id) || fail('作业不存在')
       if (!enrolled(me.id, a.course_id)) fail('课程未分配', 403)
+      ensureUnlocked(a.course_id)
       let sub = s.submissions.find((x) => x.assignment_id === id && x.user_id === me.id)
       if (!sub) {
         sub = { id: next(s.submissions), assignment_id: id, user_id: me.id }
@@ -1209,6 +1236,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
         manage(id)
         result = s.feedback.filter((f) => f.course_id === id)
       } else {
+        ensureUnlocked(id)
         if (!done(me.id, id)) fail('完成课程后可评价')
         s.feedback = s.feedback.filter((f) => !(f.course_id === id && f.user_id === me.id))
         s.feedback.push({ ...body, course_id: id, user_id: me.id })

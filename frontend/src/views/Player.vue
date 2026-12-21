@@ -559,7 +559,8 @@ onUnmounted(() => {
                 <p class="caption">{{ row.exam.duration_minutes }} 分钟 · {{ row.exam.pass_score }} 分及格 · 截至 {{ dateText(row.exam.end_at) }}</p>
                 <div v-for="pre in row.prerequisites.filter((c) => !c.completed)" :key="pre.id" class="caption">
                   需先完成《{{ pre.title }}》
-                  <RouterLink v-if="Number(pre.id) !== id" class="text-link" :to="'/courses/' + pre.id">去学习</RouterLink>
+                  <RouterLink v-if="pre.stage_lock" class="text-link" :to="'/paths?path=' + pre.locked_path_id">查看解锁条件</RouterLink>
+                  <RouterLink v-else-if="Number(pre.id) !== id" class="text-link" :to="'/courses/' + pre.id">去学习</RouterLink>
                 </div>
                 <RouterLink class="btn small section-spacer" :to="{ path: '/exams', query: { exam: row.exam.id } }">查看考试安排 <Icon name="right" :size="15"/></RouterLink>
               </article>

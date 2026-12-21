@@ -184,11 +184,12 @@ async function create() {
     </template>
     <h3>课程任务</h3>
     <div class="task-row" v-for="c in detail.progress" :key="c.id">
-      <Icon :name="c.completed ? 'success' : 'book'" :size="19" />
+      <Icon :name="c.stage_lock ? 'lock' : c.completed ? 'success' : 'book'" :size="19" />
       <div>
-        {{ c.title }}<small>{{ c.completed ? '已完成' : '待完成' }}</small>
+        {{ c.title }}<small>{{ c.stage_lock || (c.completed ? '已完成' : '待完成') }}</small>
       </div>
-      <RouterLink :to="'/courses/' + c.id" class="text-link" @click="detail = null"
+      <RouterLink v-if="c.stage_lock" :to="'/paths?path=' + c.locked_path_id" class="text-link" @click="detail = null">查看解锁条件</RouterLink>
+      <RouterLink v-else :to="'/courses/' + c.id" class="text-link" @click="detail = null"
         >前往学习</RouterLink
       >
     </div>

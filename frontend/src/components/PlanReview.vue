@@ -5,10 +5,13 @@ import { submitPlan, reviewPlan } from '../lib/demo-plan-review.js'
 import { dateText } from '../lib/rules.js'
 import Modal from './Modal.vue'
 import Icon from './Icon.vue'
-defineProps({ admin: Boolean })
-const emit = defineEmits(['refresh'])
+const props = defineProps({ admin: Boolean, embedded: Boolean })
+const emit = defineEmits(['refresh', 'submitted', 'open-plan'])
 const uid = session.me.user.id
 const source = ref(demo.read()), draft = ref(), selected = ref(), reason = ref('')
+const requests = computed(() => (source.value.planReviews || []).filter(r => props.admin || r.ownerId === uid))
+function refresh() { source.value = demo.read() }
+defineExpose({ open, refresh, requestCount: computed(() => requests.value.length) })
 const courseSearch = ref(''), personSearch = ref(''), dep = ref(''), job = ref(''), stage = ref(0)
 const courses = computed(() => source.value.courses.filter(c => c.status === 'PUBLISHED' && c.owner_id === uid))
 const visibleCourses = computed(() => courses.value.filter(c =>
@@ -44,7 +47,8 @@ function submit() {
     for (const key of ['startAt','dueAt','roomStart','roomEnd']) data[key] = new Date((data[key] || data.startAt.slice(0,16))+'+08:00').toISOString()
     submitPlan(demo, uid, data)
     draft.value = null
-    source.value = demo.read()
+    refresh()
+    emit('submitted')
   },'已提交组织发展部，评审通过后将下发任务')
 }
 function decide(approve) {
@@ -61,13 +65,15 @@ function decide(approve) {
   <div class="review-line">
     <div><h2>{{admin?'内训师提交的计划':'我的计划申请'}}</h2>
     <p class="caption">{{admin?'核对课程、人员和场次，评审通过后自动下发。':'先选课程，再拟名单。组织发展部评审通过后正式发布。'}}</p></div>
-    <button v-if="!admin" class="btn yellow" @click="open()"><Icon name="plus" :size="16"/>新建培训计划</button>
-    <button v-else class="text-link" @click="source=demo.read()">刷新申请</button>
+    <button v-if="!admin && !embedded" class="btn yellow" @click="open()"><Icon name="plus" :size="16"/>新建培训计划</button>
+    <button v-else-if="admin" class="text-link" @click="refresh">刷新申请</button>
   </div>
-  <div v-for="r in (source.planReviews||[]).filter(r=>admin||r.ownerId===uid)" :key="r.id" class="review-line item">
+  <p v-if="embedded && !requests.length" class="caption">还没有提交过计划申请。</p>
+  <div v-for="r in requests" :key="r.id" class="review-line item">
     <div><strong>{{r.title}}</strong><p class="caption">{{name(r.ownerId)}} · {{r.mode}} · {{r.courseIds.length}} 门课 · {{r.userIds.length}} 人</p></div>
     <div class="btn-row"><span class="tag">{{r.status}}</span>
-    <RouterLink v-if="r.planId" class="text-link" :to="'/teaching/plans?plan='+r.planId">查看执行</RouterLink>
+    <button v-if="embedded && r.planId" class="text-link" @click="emit('open-plan',r.planId)">查看执行</button>
+    <RouterLink v-else-if="r.planId" class="text-link" :to="'/teaching/plans?plan='+r.planId">查看执行</RouterLink>
     <button v-if="!admin&&r.status==='已退回'" class="text-link" @click="open(r)">修订重提</button>
     <button class="text-link" @click="selected=r;reason=''">{{admin&&r.status==='待评审'?'查看并评审':'申请详情'}}</button></div>
   </div>
