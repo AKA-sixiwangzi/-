@@ -1,3 +1,4 @@
+import { pathRoster, courseRoster } from './access-roster.js'
 import { dispatchHomework } from './demo-homework.js'
 import { saveMaterialPaper } from './material-paper.js'
 import { canStudy, grantEnrollment, migratePublicSignups, setVisibility } from './course-access.js'
@@ -382,6 +383,15 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       requiredText,
       userSummary,
     }
+    if (method === 'GET' && /^\/admin\/paths\/\d+\/members$/.test(path))
+      return pathRoster(featureContext, id)
+    if (method === 'GET' && /^\/admin\/courses\/\d+\/members$/.test(path))
+      return courseRoster(featureContext, id)
+    const pathView = p => {
+      const view = departmentScopeView(p, s.departments)
+      if (!isAdmin) delete view.users
+      return view
+    }
     const content = createDemoContent(featureContext)
     const plans = createDemoPlans({ ...featureContext, content })
     const homework = dispatchHomework(featureContext, path, method, body)
@@ -715,7 +725,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
     } else if (path === '/paths' && method === 'GET')
       result = s.paths
         .filter((p) => isAdmin || p.users.includes(me.id))
-        .map((p) => departmentScopeView(p, s.departments))
+        .map(pathView)
     else if (path === '/paths' && method === 'POST') {
       admin()
       const scope = normalizeDepartmentScope(body.allDepartments, body.departmentIds, s.departments)
@@ -777,7 +787,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       const p = s.paths.find((p) => p.id === id) || fail('路线不存在', 404)
       if (!isAdmin && !p.users.includes(me.id)) fail('无权访问', 403)
       result = {
-        path: departmentScopeView(p, s.departments),
+        path: pathView(p),
         stages: orderedStages(p).map(t => {
           const row = access.stages.get(t.id)
           if (!row && !isAdmin) fail('路线尚未发布', 403)
@@ -785,7 +795,8 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
             ...row,
             stage: t,
             courses: t.courseIds.filter(c => isAdmin || canStudy(s,me.id,course(c))).map(courseTask),
-            exams: isAdmin ? s.exams.filter(e => e.stage_id === t.id) : row.exams,
+            exams: isAdmin ? s.exams.filter(e => e.stage_id === t.id) :
+              row.exams.map(({ id, title, passed }) => ({ id, title, passed })),
           }
         }),
       }

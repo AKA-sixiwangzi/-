@@ -1,4 +1,5 @@
 <script setup>
+import AccessRoster from '../components/AccessRoster.vue'
 import ParticipantPicker from '../components/ParticipantPicker.vue'
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -21,6 +22,7 @@ const route = useRoute(),
   courses = ref([]),
   users = ref([]),
   org = ref({ departments: [], positions: [], grades: [] }),
+  roster = ref(false),
   dialog = ref(''),
   form = ref({}),
   selected = ref(null)
@@ -72,6 +74,7 @@ async function choose(id) {
   await perform(async () => (detail.value = await api('/paths/' + id)))
 }
 function open(type, p) {
+  roster.value = false
   selected.value = p
   form.value =
     type === 'path'
@@ -166,7 +169,13 @@ async function submit() {
             "
           >
             发布路线</button
-          ><button v-else class="btn" @click="open('assign', detail.path)">分配员工</button>
+          >
+          <template v-else>
+            <button v-if="session.mode === 'demo'" class="btn outline" @click="roster = true">
+              <Icon name="users" :size="16"/>路线成员（{{ detail.path.users.length }}）
+            </button>
+            <button class="btn" @click="open('assign', detail.path)">分配员工</button>
+          </template>
         </div>
         <button
           v-else
@@ -245,7 +254,10 @@ async function submit() {
       v-else
       title="成长路线尚未开启"
       text="管理员会根据岗位配置成长阶段，发布后分配给你。" /></LoadState
-  ><Modal
+  >
+  <AccessRoster v-if="manage && roster && detail" kind="paths" :id="detail.path.id"
+    @close="roster = false" @manage="open('assign', detail.path)" />
+  <Modal
     v-if="dialog"
     :title="
       dialog === 'path' ? '新建岗位成长路线' : dialog === 'stage' ? '配置学习阶段' : '分配成长路线'

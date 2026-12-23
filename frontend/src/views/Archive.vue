@@ -1,4 +1,6 @@
 <script setup>
+import AccessRoster from '../components/AccessRoster.vue'
+import { courseAccessCounts } from '../lib/access-roster.js'
 import CourseVisibility from '../components/CourseVisibility.vue'
 import { computed, ref } from 'vue'
 import { demo, session, perform, toast } from '../lib/api.js'
@@ -11,7 +13,12 @@ import Status from '../components/Status.vue'
 
 const admin = session.mode==='demo' && session.me?.roles.includes('ADMIN')
 const data = ref(admin ? demo.read() : null)
-const accessCourse=ref(null)
+const accessCourse=ref(null), rosterCourse=ref(null)
+const counts = computed(() => courseAccessCounts(data.value))
+function changeAccess() {
+  accessCourse.value = rosterCourse.value
+  rosterCourse.value = null
+}
 const search=ref(''), tab=ref('全部'), category=ref(''), inspect=ref(null), edit=ref(null), reason=ref('')
 const name=(id)=>data.value.users.find((u)=>u.id===id)?.display_name||'—'
 const code=(id)=>'XN-'+String(id).padStart(3,'0')
@@ -95,12 +102,15 @@ async function create(){
             <Status v-else :value="c.status"/>
           </div>
           <div class="info">
-            <strong v-if="c.title!==g.display.title">{{c.title}}　</strong>{{related('lessons',c).length}} 节视频　·　{{related('materials',c).length}} 份资料　·　{{learners(c).length}} 名学员
+            <strong v-if="c.title!==g.display.title">{{c.title}}　</strong>{{related('lessons',c).length}} 节视频　·　{{related('materials',c).length}} 份资料<span v-if="c.status!=='PUBLISHED'">　·　{{learners(c).length}} 名学员</span>
             <p v-if="c.change_note || c.reason" class="note">{{c.change_note || c.reason}}</p>
           </div>
           <div class="btn-row">
             <template v-if="c.status==='PUBLISHED'">
               <span class="tag">{{c.elective?'公共课程':'仅授权可见'}}</span>
+              <button class="btn white small" @click="rosterCourse=c">
+                <Icon name="users" :size="15"/>权限名单（{{ counts.get(c.id) }}）
+              </button>
               <button class="btn outline small" @click="accessCourse=c">课程权限</button>
             </template>
             <RouterLink v-if="c.status==='PUBLISHED'" :to="'/courses/'+c.id+'?preview=1'" class="text-link">预览</RouterLink>
@@ -109,6 +119,8 @@ async function create(){
         </section>
       </div>
     </article>
+    <AccessRoster v-if="rosterCourse" kind="courses" :id="rosterCourse.id"
+      @close="rosterCourse=null" @manage="changeAccess"/>
     <CourseVisibility v-if="accessCourse" :course="accessCourse" :state="data" @close="accessCourse=null" @saved="data=demo.read();accessCourse=null"/>
     <Modal v-if="inspect" title="课程版本档案" @close="inspect=null">
       <div class="file">

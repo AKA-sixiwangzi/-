@@ -7,9 +7,10 @@ const props=defineProps({course:Object,state:Object})
 const emit=defineEmits(['close','saved'])
 const visibility=ref(props.course.elective?'PUBLIC':'ASSIGNED')
 const publicCourse=computed(()=>visibility.value==='PUBLIC')
-const assigned = computed(()=>props.state.enrollments.filter(row=>row.course_id===props.course.id && row.source!=='PUBLIC').map(e=>e.user_id))
-const available=computed(()=>props.state.users.filter(user=>user.active&&!assigned.value.includes(user.id)))
-const currentNames=computed(()=>props.state.users.filter(user=>assigned.value.includes(user.id)).map(u=>u.display_name))
+const assigned = computed(() => new Set(props.state.enrollments
+  .filter(e => e.course_id === props.course.id && e.source !== 'PUBLIC').map(e => e.user_id)))
+const available=computed(()=>props.state.users.filter(user=>user.active&&!assigned.value.has(user.id)))
+const currentNames=computed(()=>props.state.users.filter(user=>user.active && assigned.value.has(user.id)).map(u=>u.display_name))
 const people=ref([]),reason=ref('')
 async function save(){
   await perform(async()=>{
@@ -31,7 +32,7 @@ async function save(){
         </label>
       </div>
       <p v-if="course.elective && !publicCourse" class="notice gold">改为仅授权后，只有公共课报名记录的员工将无法再访问。学习记录保留，重新授权后可继续。</p>
-      <details v-if="assigned.length"><summary>已有 {{assigned.length}} 名员工获授权（含路线和计划分配）</summary><p>{{currentNames.join('、')}}</p></details>
+      <details v-if="currentNames.length"><summary>已有 {{currentNames.length}} 名在职员工获定向授权（含路线和计划分配）</summary><p>{{currentNames.join('、')}}</p></details>
       <ParticipantPicker v-model="people" :users="available" :departments="state.departments" label="新增授权员工" />
       <small>单独授权持续有效，公共课程转为仅授权时也会保留。</small>
       <label class="field"><span>调整说明（选填）</span><input v-model="reason" maxlength="300" placeholder="例如，新员工入职学习，全员开放"/></label>

@@ -2,12 +2,13 @@
 // never additional permissions or people.
 const normalized = value => String(value ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, '')
 
-export function participantIndex(users, departments = []) {
+export function participantIndex(users, departments = [], { includeInactive = false } = {}) {
   const byId = new Map(departments.map(d => [d.id, d]))
   const unique = new Map()
   for (const u of users) {
     const id = u.user_id ?? u.id
-    if (id == null || u.active === false || u.active === 0 || unique.has(id)) continue
+    if (id == null || unique.has(id)) continue
+    if (!includeInactive && (u.active === false || u.active === 0)) continue
     const lineage = []
     const visited = new Set()
     let dep = byId.get(u.department_id)

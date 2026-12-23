@@ -31,10 +31,13 @@ export function migratePublicSignups(state) {
 }
 
 // Public enrollment tracks progress. It does not confer a permanent private grant.
+export function allowsStudy(course, enrollment) {
+  return course?.status === 'PUBLISHED' && (!!course.elective || (!!enrollment && enrollment.source !== 'PUBLIC'))
+}
 export function canStudy(s, userId, course) {
-  if (course?.status !== 'PUBLISHED') return false
-  return !!course.elective || s.enrollments.some(e =>
-    e.user_id === userId && e.course_id === course.id && e.source !== 'PUBLIC')
+  const enrollment = !course?.elective && s.enrollments.find(e =>
+    e.user_id === userId && e.course_id === course?.id)
+  return allowsStudy(course, enrollment)
 }
 export function grantEnrollment(s, userId, courseId, at, source = 'ASSIGNED') {
   let row = s.enrollments.find(e => e.user_id === userId && e.course_id === courseId)
