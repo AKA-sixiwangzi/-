@@ -1,4 +1,7 @@
 <script setup>
+import ParticipantPicker from '../components/ParticipantPicker.vue'
+import PlanStatus from '../components/PlanStatus.vue'
+import { planStatus } from '../lib/plan-status.js'
 import PlanReview from '../components/PlanReview.vue'
 import { ref, computed } from 'vue'
 import { useRoute } from 'vue-router'
@@ -19,7 +22,7 @@ const route = useRoute(),
   users = ref([]),
   exams = ref([]),
   courseSearch = ref(''),
-  userSearch = ref(''),
+  statusFilter = ref(''),
   events = ref([]),
   ruleTarget = ref(null),
   rules = ref({}),
@@ -43,6 +46,7 @@ const { loading, error, reload } = useLoad(async () => {
     exams.value = await api('/teaching/exams')
   }
 })
+const shown = computed(() => rows.value.filter(p => !statusFilter.value || planStatus(p) === statusFilter.value))
 function canFollow(plan) {
   return (
     session.me?.roles.includes('ADMIN') ||
@@ -96,8 +100,13 @@ async function create() {
     </button></div>
   </div>
   <PlanReview v-if="manage && session.mode==='demo'" admin @refresh="reload"/>
+  <div v-if="session.mode==='demo'" class="panel filter-bar">
+    <div class="tabs"><button v-for="status in ['全部','未开始','进行中','已暂停','已结束','已取消',...(manage?['草稿']:[])]"
+      :key="status" :class="{active: (statusFilter||'全部')===status}" @click="statusFilter=status==='全部'?'':status">{{status}}</button></div>
+    <span class="caption">共 {{ shown.length }} 项计划</span>
+  </div>
   <LoadState :loading="loading" :error="error" @retry="reload"
-    ><div v-if="rows.length" class="table-wrap">
+    ><div v-if="shown.length" class="table-wrap section-spacer">
       <table>
         <thead>
           <tr>
@@ -110,7 +119,7 @@ async function create() {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="p in rows" :key="p.id">
+          <tr v-for="p in shown" :key="p.id">
             <td>
               <strong>{{ p.title }}</strong>
               <small class="plan-rule-summary">{{p.mode || (events.some(e=>e.plan_id===p.id)?'混合':'线上')}} · {{events.filter(e=>e.plan_id===p.id).length}} 场线下培训</small>
@@ -130,7 +139,7 @@ async function create() {
                 }}</small
               >
             </td>
-            <td><Status :value="p.status" /></td>
+            <td><PlanStatus v-if="session.mode==='demo'" :plan="p" :editable="manage && canFollow(p)" @saved="reload"/><Status v-else :value="p.status" /></td>
             <td>
               <div class="actions">
                 <button
@@ -184,12 +193,11 @@ async function create() {
     </template>
     <h3>课程任务</h3>
     <div class="task-row" v-for="c in detail.progress" :key="c.id">
-      <Icon :name="c.stage_lock ? 'lock' : c.completed ? 'success' : 'book'" :size="19" />
+      <Icon :name="c.completed ? 'success' : 'book'" :size="19" />
       <div>
-        {{ c.title }}<small>{{ c.stage_lock || (c.completed ? '已完成' : '待完成') }}</small>
+        {{ c.title }}<small>{{ c.completed ? '已完成' : '待完成' }}</small>
       </div>
-      <RouterLink v-if="c.stage_lock" :to="'/paths?path=' + c.locked_path_id" class="text-link" @click="detail = null">查看解锁条件</RouterLink>
-      <RouterLink v-else :to="'/courses/' + c.id" class="text-link" @click="detail = null"
+      <RouterLink :to="'/courses/' + c.id" class="text-link" @click="detail = null"
         >前往学习</RouterLink
       >
     </div>
@@ -222,17 +230,7 @@ async function create() {
             >
           </div>
         </div>
-        <div class="field span-2">
-          <span>参加员工（固定名单） · 已选 {{form.userIds.length}} 人</span>
-          <input v-model="userSearch" placeholder="搜索姓名或工号" aria-label="搜索参加员工" />
-          <div class="check-list">
-            <label v-for="u in users.filter((x) => x.active && [x.display_name,x.employee_no,x.username].join(' ').includes(userSearch.trim()))" :key="u.id"
-              ><input type="checkbox" v-model="form.userIds" :value="u.id" />{{
-                u.display_name
-              }}</label
-            >
-          </div>
-        </div>
+        <ParticipantPicker class="span-2" v-model="form.userIds" :users="users.filter(u=>u.active)" label="参加员工" />
         <div class="field span-2">
           <span>关联考试（可选）</span>
           <div class="check-list">

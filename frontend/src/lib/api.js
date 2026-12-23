@@ -155,6 +155,7 @@ function fileType(file) {
   const extension = file.name.split('.').at(-1).toLowerCase()
   return (
     {
+      png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
       doc: 'application/msword',
       docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       xls: 'application/vnd.ms-excel',

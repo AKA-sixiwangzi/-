@@ -140,8 +140,7 @@ async function start(e, focus = false) {
           <div v-else-if="!e.prerequisites.length">无需先修课程</div>
           <div v-for="c in e.prerequisites" :key="c.id">
             <Icon :name="c.completed ? 'success' : 'lock'" :size="15" /><span>{{ c.title }}</span
-            ><RouterLink v-if="review && !c.completed && !e.stage_lock && c.stage_lock" to="/paths">查看成长路线</RouterLink>
-            <small v-else-if="review && !c.completed && e.stage_lock">待解锁</small>
+            > <RouterLink v-if="c.restricted" to="/needs?apply=1">申请加课</RouterLink>
             <RouterLink v-else-if="!c.completed" :to="'/courses/' + c.id"
               >去学习<Icon name="right" :size="12" /></RouterLink
             ><small v-else>已完成</small>

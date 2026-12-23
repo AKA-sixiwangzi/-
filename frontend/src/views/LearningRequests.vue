@@ -1,6 +1,7 @@
 <script setup>
+import ParticipantPicker from '../components/ParticipantPicker.vue'
 import { ref, computed, watch } from 'vue'
-import { api, perform, ui, session } from '../lib/api.js'
+import { api, demo, perform, ui, session } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
 import { dateText } from '../lib/rules.js'
 import { positionLabel as positionText } from '../lib/organization.js'
@@ -21,6 +22,15 @@ const admin = computed(() => session.me?.roles.includes('ADMIN')),
   courseSearch = ref(''),
   form = ref({}),
   review = ref({ approve: true, note: '' })
+const needs = ref([])
+const pending = computed(()=>[
+  ...needs.value.filter(r=>r.status==='OPEN').map(r=>({
+    key:'need'+r.id, title:r.title, name:r.name, kind:r.kind==='ACCESS'?'个人加课':'新课需求', date:r.created, need:r.id, self:r.requester===session.demoId,
+  })),
+  ...rows.value.filter(r=>r.status==='PENDING').map(r=>({
+    key:'request'+r.id,title:r.courses.map(c=>c.title).join('、'),name:r.requester_name,kind:'部门加课',date:r.created_at,row:r,
+  })),
+].sort((a,b)=>Date.parse(b.date)-Date.parse(a.date)))
 const labels = { PENDING: '待审批', APPROVED: '已通过', REJECTED: '已驳回' }
 const { loading, error, reload } = useLoad(async () => {
   const [requests, choices, organization] = await Promise.all([
@@ -28,6 +38,10 @@ const { loading, error, reload } = useLoad(async () => {
     api('/learning-requests/options'),
     api('/organization'),
   ])
+  if (admin.value && session.mode==='demo') {
+    const state=demo.read()
+    needs.value=(state.newCourseNeeds||[]).map(n=>({...n,name:state.users.find(u=>u.id===n.requester)?.display_name}))
+  }
   rows.value = requests
   options.value = choices
   org.value = organization
@@ -44,6 +58,7 @@ const unassignedDepartment = computed(() =>
   options.value.users.some((user) => user.department_id == null),
 )
 function matchesDepartment(user) {
+  if (departmentId.value == null) return true
   return departmentId.value === 'unset'
     ? user.department_id == null
     : user.department_id === departmentId.value
@@ -57,36 +72,22 @@ const unassignedPosition = computed(() =>
   options.value.users.some((user) => matchesDepartment(user) && user.position_id == null),
 )
 const path = computed(() => options.value.paths.find((item) => item.id === form.value.pathId))
-const eligibleUsers = computed(() => {
-  if (departmentId.value == null || positionId.value == null) return []
-  return options.value.users.filter(
-    (user) =>
-      matchesDepartment(user) &&
-      (positionId.value === 'unset'
-        ? user.position_id == null
-        : user.position_id === positionId.value) &&
-      (!form.value.pathId || path.value?.user_ids?.includes(user.id)),
-  )
-})
+const eligibleUsers = computed(() => options.value.users.filter(user =>
+  !form.value.pathId || path.value?.user_ids?.includes(user.id),
+))
 const visibleCourses = computed(() =>
   options.value.courses.filter((course) => course.title.includes(courseSearch.value.trim())),
-)
-const selectedUsers = computed(() =>
-  options.value.users.filter((user) => form.value.userIds?.includes(user.id)),
 )
 const invalidSubmission = computed(
   () =>
     !form.value.courseIds?.length ||
     !form.value.userIds?.length ||
-    !form.value.reason?.trim() ||
-    departmentId.value == null ||
-    positionId.value == null,
+    !form.value.reason?.trim(),
 )
 watch(departmentId, () => {
   positionId.value = null
-  form.value.userIds = []
 })
-watch([positionId, () => form.value.pathId], () => {
+watch(() => form.value.pathId, () => {
   form.value.userIds = []
 })
 function open(type) {
@@ -146,7 +147,7 @@ function employeeText(users) {
       <p>
         {{
           admin
-            ? '审批部门需求，也可以将课程直接授权给指定员工。'
+            ? '集中受理员工和部门的申请，也可直接开通个人课程权限。'
             : '为团队成员申请新课程，让岗位成长更贴近实际需要。'
         }}
       </p>
@@ -161,6 +162,23 @@ function employeeText(users) {
     </div>
   </div>
   <LoadState :loading="loading" :error="error" @retry="reload">
+    <template v-if="admin && session.mode==='demo'">
+      <section class="panel inbox">
+        <header class="btn-row"><h2>待处理申请　{{pending.length}}</h2>
+          <button class="text-link" @click="reload">刷新</button>
+          <RouterLink class="text-link" to="/needs">个人加课与新课记录 →</RouterLink>
+          <RouterLink class="text-link" to="/archive">公共课程权限 →</RouterLink>
+        </header>
+        <p v-if="!pending.length" class="caption">当前没有待处理的申请。</p>
+        <article class="inbox-item" v-for="r in pending" :key="r.key">
+          <span class="tag">{{r.kind}}</span><div><strong>{{r.title}}</strong><p>{{r.name}}　·　{{dateText(r.date)}}</p></div>
+          <small v-if="r.self">待其他管理员受理</small>
+          <RouterLink v-else-if="r.need" class="btn small" :to="'/needs?handle='+r.need">受理需求</RouterLink>
+          <button v-else class="btn small" @click="inspect(r.row)">审批加课</button>
+        </article>
+      </section>
+      <h2 class="department-title">部门加课记录</h2>
+    </template>
     <div class="request-stats">
       <article
         v-for="[state, label] in Object.entries(labels)"
@@ -276,8 +294,8 @@ function employeeText(users) {
         </fieldset>
         <label class="field"
           ><span>选择部门</span
-          ><select v-model="departmentId" required>
-            <option :value="null" disabled>请选择部门</option>
+          ><select v-model="departmentId">
+            <option :value="null">全部有权部门</option>
             <option v-for="department in departments" :key="department.id" :value="department.id">
               {{ department.name }}
             </option>
@@ -286,8 +304,8 @@ function employeeText(users) {
         >
         <label class="field"
           ><span>选择岗位</span
-          ><select v-model="positionId" required :disabled="departmentId == null">
-            <option :value="null" disabled>请选择岗位</option>
+          ><select v-model="positionId">
+            <option :value="null">全部岗位</option>
             <option v-for="position in positions" :key="position.id" :value="position.id">
               {{ positionText(position) }}
             </option>
@@ -296,26 +314,10 @@ function employeeText(users) {
         >
         <fieldset class="request-fieldset span-2">
           <legend>选择参训员工 <small>可多选</small></legend>
-          <div v-if="eligibleUsers.length" class="request-checks">
-            <label v-for="user in eligibleUsers" :key="user.id"
-              ><input type="checkbox" v-model="form.userIds" :value="user.id" /><span
-                >{{ user.display_name }}<small>{{ user.username }}</small></span
-              ></label
-            >
-          </div>
-          <p v-else class="request-empty">
-            {{
-              departmentId == null || positionId == null
-                ? '请先选择部门和岗位。'
-                : form.pathId
-                  ? '该部门和岗位下，没有已参加所选路线的可选员工。'
-                  : '该部门和岗位下暂无可选的启用员工。'
-            }}
-          </p>
-          <p v-if="selectedUsers.length" class="request-hint" aria-live="polite">
-            已选 {{ selectedUsers.length }} 人：{{ employeeText(selectedUsers) }}
-          </p>
-          <p class="request-hint">更换部门、岗位或关联路线后，需要重新勾选员工。</p>
+          <ParticipantPicker v-if="eligibleUsers.length" v-model="form.userIds" :users="eligibleUsers"
+            :departments="org.departments" :department-id="departmentId" :position-id="positionId" label="参训员工" />
+          <p v-else class="request-empty">{{ form.pathId ? '所选路线下暂无可选员工。' : '授权范围内暂无可选的启用员工。' }}</p>
+          <p class="request-hint">切换部门和岗位保留已选名单。<span v-if="dialog === 'request'">更换关联路线需重新勾选。</span></p>
         </fieldset>
         <label class="field span-2"
           ><span>{{ dialog === 'request' ? '加课需求说明' : '授权说明' }}</span
@@ -424,6 +426,14 @@ function employeeText(users) {
 </template>
 
 <style scoped>
+.inbox {border-top:3px solid var(--blue);margin-bottom:24px}
+.inbox header{margin-bottom:14px;flex-wrap:wrap}
+.inbox h2{margin-right:auto}
+.inbox-item{border-top:1px solid #e6eef8;padding:16px 0;display:flex;gap:12px;align-items:center}
+.inbox-item>div{flex:1;min-width:0;overflow-wrap:anywhere;font-size:14px}
+.inbox-item p{margin-top:6px;color:#617690;font-size:12px}
+.department-title{margin-bottom:14px}
+
 .request-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

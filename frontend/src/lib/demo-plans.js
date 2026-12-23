@@ -1,3 +1,4 @@
+import { planStatuses } from './plan-status.js'
 export function createDemoPlans(context) {
   const {
     s,
@@ -147,7 +148,8 @@ export function createDemoPlans(context) {
     let sent = 0
     const activeResponsible = s.users.some((user) => user.id === responsible(row) && user.active)
     if (
-      now() >= Date.parse(row.start_at) &&
+      (!row.execution_status || row.execution_status === 'AUTO' || row.execution_status === 'ACTIVE') &&
+      (row.execution_status === 'ACTIVE' || now() >= Date.parse(row.start_at)) &&
       Date.parse(row.due_at) - now() <= (row.remind_before_hours ?? 72) * 3600000
     ) {
       const kind = now() >= Date.parse(row.due_at) ? 'OVERDUE' : 'DUE'
@@ -345,6 +347,24 @@ export function createDemoPlans(context) {
   }
   function dispatch(path, method, body) {
     let match
+    if ((match = path.match(/^\/plans\/(\d+)\/execution$/)) && method === 'PUT') {
+      const row = plan(Number(match[1]))
+      if (!canManagePlan(row)) fail('仅组织发展部或计划负责人可调整执行状态',403)
+      if (row.status !== 'PUBLISHED') fail('请先完成计划评审和发布',409)
+      const prior = row.execution_status || 'AUTO'
+      const next = body.status
+      if (!Object.hasOwn(planStatuses,next) || typeof next !== 'string' ||
+          (body.note != null && (typeof body.note !== 'string' || body.note.length > 300)))
+        fail('执行状态或说明不正确',400)
+      if (next === prior) return handled(row)
+      const note = body.note?.trim() || ''
+      Object.assign(row,{execution_status:next, execution_note:note, execution_by:me.id, execution_at:iso()})
+      log('PLAN_EXECUTION',row.id,JSON.stringify({prior,next,note}))
+      for (const id of new Set([...row.userIds,responsible(row)])) {
+        notice(id,'培训计划状态更新',row.title+' · '+planStatuses[next]+(note?' · '+note:''))
+      }
+      return handled(row)
+    }
     if (path === '/plans' && method === 'POST') {
       admin()
       const courseIds = idsFor(body.courseIds, '课程', 100)

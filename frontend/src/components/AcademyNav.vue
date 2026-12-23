@@ -17,7 +17,7 @@ const links=computed(()=>[
 const groups=computed(()=>[
   ['学习与成长', [['/dashboard','home','学习工作台'],['/courses','book','课程中心'],['/study','folder','我的学习'],['/paths','route','成长路线'],['/plans','calendar','培训计划'],['/offline-training','teach','线下培训与出勤']]],
   ['学习记录', [['/exams','exam','考试中心'],['/study?tab=work','list','课后作业'],['/study?tab=notes','file','学习笔记'],['/study?tab=saved','bookmark','收藏课程'],['/results','award','培训成果与证书'],['/scores','trend','学习积分榜']]],
-  ['共创与服务', [['/creation','plus','我的课程创作'],['/needs','send','新课需求'],['/messages','bell','消息中心'],['/settings','settings','运行与账户设置']]],
+  ['共创与服务', [['/creation','plus','我的课程创作'],['/needs','send','个人加课与新课需求'],['/messages','bell','消息中心'],['/settings','settings','运行与账户设置']]],
   ...(teaching.value ? [['授课与考核',[['/teaching','teach','我的课程 · 授课工作台'],['/teaching/plans','calendar','讲师培训计划'],['/assessment','exam','题库、考试与阅卷'],['/scores?tab=teacher','chart','内训师得分']]]] : []),
   ...(admin.value ? [['组织发展部',[['/company','chart','公司培训看板'],['/archive','layers','全部课程与版本'],['/manage/plans','calendar','计划管理与评审'],['/manage/paths','route','成长路线管理'],['/learning-requests','book','加课申请与授权'],['/reviews','shield','课程与资料审核'],['/warnings','warning','预警中心'],['/users','users','组织与人员']]]] :
     manager.value ? [['我的部门',[['/company','chart','部门培训看板'],['/learning-requests','book','加课申请与授权']]]] : [])

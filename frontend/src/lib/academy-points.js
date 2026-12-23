@@ -10,6 +10,8 @@ export const pointRules = [
 const byId = (rows) => new Map((rows || []).map((x) => [x.id, x]))
 const validAttendance = (row, event, now) =>
   row.status === 'PRESENT' && event && Date.parse(event.end_at) <= now
+// Retain earned credit and submitted ratings when a public signup loses access.
+const lostPublicAccess = (row, course) => row.source === 'PUBLIC' && !course.elective
 
 export function pointEntries(state, userId, now = Date.now()) {
   const courses = byId(state.courses)
@@ -29,7 +31,8 @@ export function pointEntries(state, userId, now = Date.now()) {
   for (const row of state.enrollments || []) {
     const course = courses.get(row.course_id)
     if (row.completed && course)
-      add(pointRules[0], row.user_id, course.family_id ?? course.id, row.completed_at, course.title)
+      add(pointRules[0], row.user_id, course.family_id ?? course.id, row.completed_at,
+        lostPublicAccess(row, course) ? '已完成课程' : course.title)
   }
   for (const row of state.attempts || []) {
     const exam = exams.get(row.exam_id)
@@ -86,7 +89,7 @@ export function learnerBoard(state, viewerId, entries, department = null) {
 
 // A course author may differ from the instructor who ran the attended session.
 // Prefer the actual instructor where attendance evidence exists.
-function eligibleLessons(state, now) {
+function eligibleLessons(state, now, viewerId = null) {
   const instructors = byId(state.users.filter((u) => u.active && u.roles.includes('INSTRUCTOR')))
   const courses = byId(state.courses)
   const sessions = byId(state.offlineSessions)
@@ -103,6 +106,7 @@ function eligibleLessons(state, now) {
   for (const row of state.enrollments) {
     const c = courses.get(row.course_id)
     if (!row.completed || !c) continue
+    if (viewerId != null && (row.user_id !== viewerId || lostPublicAccess(row, c))) continue
     const attended = meetings.get([row.user_id, c.id].join('/')) || []
     const existing = [row.user_id, c.id, c.instructor_id ?? c.owner_id, 'course'].join('/')
     // A later offline session should not erase the online instructor's feedback.
@@ -122,7 +126,7 @@ function eligibleLessons(state, now) {
 
 export function myLessons(state, viewerId, now = Date.now()) {
   if (!state.users.some((u) => u.active && u.id === viewerId)) return []
-  return eligibleLessons(state, now).filter((x) => x.user === viewerId)
+  return eligibleLessons(state, now, viewerId)
 }
 
 export function rateLesson(state, viewerId, key, scores, now = Date.now()) {

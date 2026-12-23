@@ -13,7 +13,7 @@ export function createDemoContent(context) {
     course,
     manage,
     enrolled,
-    ensureUnlocked,
+    ensureAccess,
     progress,
     notice,
     log,
@@ -259,7 +259,7 @@ export function createDemoContent(context) {
     if ((match = path.match(/^\/materials\/(\d+)\/acknowledge$/)) && method === 'POST') {
       const material =
         s.materials.find((row) => row.id === Number(match[1])) || fail('资料不存在', 404)
-      ensureUnlocked(material.course_id)
+      ensureAccess(material.course_id)
       if (!enrolled(me.id, material.course_id) || course(material.course_id).status !== 'PUBLISHED')
         fail('课程未分配或尚未发布', 403)
       if (
@@ -284,7 +284,7 @@ export function createDemoContent(context) {
         !(row.status === 'PUBLISHED' && enrolled(me.id, id))
       )
         fail('课程未分配或尚未发布', 403)
-      if (!isAdmin && row.owner_id !== me.id) ensureUnlocked(id)
+      if (!isAdmin && row.owner_id !== me.id) ensureAccess(id)
       return handled(status(id))
     }
     if (['/teaching/grading', '/teaching/pending'].includes(path) && method === 'GET') {

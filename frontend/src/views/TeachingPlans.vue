@@ -1,4 +1,6 @@
 <script setup>
+import PlanStatus from '../components/PlanStatus.vue'
+import { planStatus } from '../lib/plan-status.js'
 import PlanReview from '../components/PlanReview.vue'
 import PlanRoster from '../components/PlanRoster.vue'
 import { ref, computed } from 'vue'
@@ -48,12 +50,7 @@ const { loading, error, reload } = useLoad(async () => {
     detail.value = await api('/teaching/plans/' + selectedPlan.value.id)
   learnerId.value = null
 })
-const timestamp = (v) => Date.parse(/(?:Z|[+-]\d\d:\d\d)$/.test(v) ? v : v + 'Z')
-function status(plan) {
-  if (plan.status === 'DRAFT') return '草稿'
-  if (plan.status !== 'PUBLISHED' || timestamp(plan.due_at) <= now.value) return '已结束'
-  return timestamp(plan.start_at) > now.value ? '未开始' : '进行中'
-}
+const status = plan => planStatus(plan,now.value)
 const ownerName = p => p.responsible_name || '员工 #' + (p.responsible_user_id ?? p.owner_id)
 const visiblePlans = computed(() => {
   const query = search.value.trim().toLowerCase()
@@ -136,7 +133,7 @@ async function remind() {
           </label>
           <select v-model="filter" aria-label="筛选计划">
             <option value="">全部计划</option>
-            <option v-for="scope in ['进行中','未开始','已结束','草稿','待评阅']" :key="scope">{{scope}}</option>
+            <option v-for="scope in ['进行中','未开始','已暂停','已结束','已取消','草稿','待评阅']" :key="scope">{{scope}}</option>
           </select>
         </div>
       </header>
@@ -177,7 +174,8 @@ async function remind() {
     <template v-else-if="detail">
       <section class="panel follow-banner">
         <div>
-          <span class="tag">{{ status(detail.plan) }}{{ detail.plan.mode ? ' · '+detail.plan.mode : '' }}</span>
+          <PlanStatus :plan="detail.plan" :editable="detail.can_manage_reminders" @saved="reload"/>
+          <p v-if="detail.plan.execution_note">调整说明　{{detail.plan.execution_note}}</p>
           <h2>{{ detail.plan.title }}</h2>
           <p>
             负责人：{{

@@ -4,6 +4,7 @@ import { api, download, session, perform, ui } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
 import { dateText } from '../lib/rules.js'
 import { matchesSearch, readPaper } from '../lib/paper-management.js'
+import MaterialGenerator from '../components/MaterialGenerator.vue'
 import ExamScheduler from '../components/ExamScheduler.vue'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
@@ -24,6 +25,7 @@ const courses = ref([]),
   dialog = ref(''),
   form = ref({}),
   draftCount = ref(3),
+  generating = ref(false),
   gradingDetail = ref(null),
   gradingScores = ref({}),
   gradingFeedback = ref({})
@@ -78,6 +80,14 @@ async function publishPaper(p) {
     activePaper.value = null
     await reload()
   }, '试卷已发布')
+}
+async function generated(paper, id) {
+  generating.value = false
+  courseId.value = id
+  paperQuery.value = ''
+  tab.value = 'papers'
+  await reload()
+  await viewPaper(paper.id)
 }
 async function scheduled() {
   activePaper.value = null
@@ -231,20 +241,23 @@ const parsedQuestions = computed(() =>
       ><div class="workspace-banner section-spacer">
         <Icon name="ai" :size="27" />
         <div>
-          <h3>从课程资料生成题目草稿</h3>
+          <h3>{{ session.mode === 'demo' ? '根据附件内容出题' : '从课程资料生成题目草稿' }}</h3>
           <p>
             {{
               session.mode === 'demo'
-                ? '演示模式生成固定示例题，未调用大模型。'
+                ? '上传附件或选择已有课件，本地提取原文出题。AI 示例为固定演示。'
                 : '使用课程文字资料生成题目，需配置后端模型服务。'
             }}所有草稿经人工审核后才能组卷。
           </p>
         </div>
         <div class="btn-row ai-draft-controls">
+          <button v-if="session.mode === 'demo'" class="btn" :disabled="!courses.length" @click="generating=true">
+            <Icon name="upload" :size="15"/>从附件生成试卷
+          </button>
           <select v-model.number="draftCount" aria-label="生成题目数量">
             <option v-for="n in [1, 3, 5, 10]" :key="n" :value="n">{{ n }} 道题</option></select
-          ><button class="btn" :disabled="!courseId || ui.busy > 0" @click="drafts">
-            <Icon name="ai" :size="15" />生成草稿
+          ><button class="btn" :class="{white:session.mode==='demo'}" :disabled="!courseId || ui.busy > 0" @click="drafts">
+            <Icon name="ai" :size="15" />{{ session.mode === 'demo' ? 'AI 示例' : '生成草稿' }}
           </button>
         </div>
       </div>
@@ -313,11 +326,14 @@ const parsedQuestions = computed(() =>
       <Empty
         v-else
         title="为这门课程准备第一道题"
-        text="可以手动录题，或根据已上传文字资料生成AI草稿。" /></template
+        text="可以手动录题，或根据培训资料生成题目草稿。" /></template
     ><template v-if="tab === 'papers'"
-      ><header class="section-title section-spacer">
-        <p class="caption">已发布试卷冻结题目快照，修改时创建新试卷。</p>
+      ><header class="section-title section-spacer paper-tools">
+        <p class="caption">修改已发布的试卷时，请另建一份试卷。</p>
         <div class="btn-row">
+          <button v-if="session.mode === 'demo'" class="btn" :disabled="!courses.length" @click="generating=true">
+            <Icon name="upload" :size="16"/>从附件生成试卷
+          </button>
           <button
             class="btn white small"
             :disabled="session.mode === 'demo'"
@@ -335,7 +351,7 @@ const parsedQuestions = computed(() =>
         </div>
       </header>
       <p v-if="session.mode === 'demo'" class="notice gold">
-        xlsx模板下载与实际文件解析需要后端模式。演示中可以在题库选题，创建并发布试卷。
+        本地可从附件生成试卷，题目经核对后入库。标准模板导入需要连接后端。
       </p>
       <div class="table-wrap paper-list" v-if="matchingPapers.length">
         <table>
@@ -429,7 +445,12 @@ const parsedQuestions = computed(() =>
         v-else
         title="暂无待人工阅卷的试卷"
         text="含主观题的提交进入此队列，全部评分后才发布最终成绩。" /></template></LoadState
-  ><Modal
+  >
+  <MaterialGenerator
+    v-if="generating && session.mode === 'demo'" :courses="courses" :initial-id="courseId"
+    @close="generating=false" @saved="generated"
+  />
+  <Modal
     v-if="activePaper"
     :key="scheduling"
     :title="scheduling ? '安排课程关联考试' : '试卷详情'"
@@ -457,6 +478,7 @@ const parsedQuestions = computed(() =>
         <div class="key">
           <p><b>{{ q.type === 'TEXT' ? '参考答案' : '正确答案' }}</b>　{{ q.answer }}</p>
           <p v-if="q.explanation"><b>解析</b>　{{ q.explanation }}</p>
+          <p v-if="q.source_file"><b>出处</b>　{{ q.source_file }} · {{ q.source_excerpt }}</p>
         </div>
       </article>
       <footer class="form-actions">
@@ -577,6 +599,10 @@ const parsedQuestions = computed(() =>
   >
 </template>
 <style scoped>
+.paper-tools, .workspace-banner { flex-wrap:wrap }
+.workspace-banner > div:first-of-type { flex:1; min-width:min(230px,100%) }
+.workspace-banner p,.paper-tools p { color:#516c8b; font-size:12px; line-height:1.7 }
+.ai-draft-controls { max-width:100% }
 .paper-search input { width: 228px; font-size: 13px; }
 .paper-search:focus-within { outline: 2px solid #b6d0ff; }
 .paper-name {

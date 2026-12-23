@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
+import ParticipantPicker from '../components/ParticipantPicker.vue'
 import { api, perform, ui, session } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
 import { dateText } from '../lib/rules.js'
@@ -8,7 +9,7 @@ import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import LoadState from '../components/LoadState.vue'
 import Empty from '../components/Empty.vue'
-const route = useRoute(),
+const router = useRouter(), route = useRoute(),
   rows = ref([]),
   personal = ref({ records: [], credited_hours: 0, attended_sessions: 0 }),
   options = ref({ users: [], instructors: [], courses: [], plans: [] }),
@@ -17,7 +18,7 @@ const route = useRoute(),
   detail = ref(null),
   attendance = ref([]),
   reason = ref(''),
-  search = ref(''),
+  keyword = ref(''), recordFilter = ref(''),
   form = ref({})
 const admin = computed(() => session.me?.roles.includes('ADMIN')),
   canCreate = computed(() => admin.value || session.me?.roles.includes('INSTRUCTOR'))
@@ -51,8 +52,7 @@ const users = computed(() =>
   options.value.users.filter(
     (user) =>
       (!form.value.planId || plan.value?.user_ids?.includes(user.id)) &&
-      (admin.value || !form.value.courseId || user.course_ids?.includes(form.value.courseId)) &&
-      user.display_name.includes(search.value.trim()),
+      (admin.value || !form.value.courseId || user.course_ids?.includes(form.value.courseId)),
   ),
 )
 watch(
@@ -102,7 +102,6 @@ function openCreate() {
     location: '',
     userIds: [],
   }
-  search.value = ''
   dialog.value = true
 }
 async function create() {
@@ -139,9 +138,24 @@ async function loadDetail(id) {
     original: { status: row.status, score: row.score ?? null, note: row.note ?? '' },
   }))
 }
-async function open(row) {
-  await perform(() => loadDetail(row.id))
+function open(row) {
+  router.push({path:'/offline-training',query:{session:row.id}})
 }
+const visibleRows = computed(()=>attendance.value.filter(r => {
+  const value = keyword.value.toLowerCase().trim()
+  return (!recordFilter.value || r.original.status===recordFilter.value) &&
+    [r.display_name,r.employee_no,r.username].some(t=>String(t||'').toLowerCase().includes(value))
+}))
+const unmarked = computed(()=>visibleRows.value.filter(r=>r.status==='REGISTERED'))
+function markPresent(){
+  unmarked.value.forEach(row=>row.status='PRESENT')
+}
+function restore(){
+  attendance.value.forEach(row=>Object.assign(row,row.original))
+  reason.value=''
+}
+onBeforeRouteLeave(()=> !changes.value.length || window.confirm('还有未保存的出勤或成绩，确定离开吗？'))
+
 async function saveAttendance() {
   await perform(async () => {
     if (!changes.value.length || !reason.value.trim() || invalidScore.value)
@@ -156,8 +170,8 @@ async function saveAttendance() {
         note: row.note.trim(),
       })),
     })
-    await reload()
     await loadDetail(id)
+    recordFilter.value = ''
   }, '出勤记录已保存并通知员工')
 }
 function phase(row) {
@@ -173,6 +187,70 @@ function hours(value) {
 }
 </script>
 <template>
+  <template v-if="route.query.session">
+    <RouterLink to="/offline-training" class="back-link"><Icon name="right" :size="15" />返回场次列表</RouterLink>
+    <LoadState :loading="loading" :error="error" @retry="reload">
+      <template v-if="detail">
+        <header class="page-heading">
+          <div><p class="eyebrow">{{detail.can_manage?'出勤与成绩登记':'个人参训记录'}}</p>
+          <h1>{{detail.session.title}}</h1>
+          <p>{{ detail.session.plan_title }}　·　{{detail.session.instructor_name}}　·　{{detail.session.location}}</p>
+          <p>{{ dateText(detail.session.start_at) }} 至 {{ dateText(detail.session.end_at) }}</p></div>
+          <span class="tag">{{ phase(detail.session) }}</span>
+        </header>
+        <div class="panel attendance-sheet">
+          <div class="sheet-tools">
+            <h2>{{detail.can_manage?'参训名单':'我的记录'}} <small>{{visibleRows.length}} 人</small></h2>
+            <template v-if="detail.can_manage">
+              <input type="search" v-model="keyword" aria-label="搜索参训记录" placeholder="搜索姓名、工号或账号"/>
+              <select v-model="recordFilter" aria-label="筛选已登记状态">
+                <option value="">全部登记状态</option>
+                <option v-for="(name,key) in labels" :key="key" :value="key">{{name}}</option>
+              </select>
+              <button class="btn outline small" v-if="canRecord" :disabled="!unmarked.length"
+                @click="markPresent">待签到一键出勤（{{ unmarked.length }}）</button>
+            </template>
+          </div>
+          <p v-if="detail.can_manage" class="caption">{{canRecord?'先选择出勤状态，再填写成绩和备注。批量操作只影响筛选结果中的待签到人员。':'培训尚未开始，当前可查看名单。'}}</p>
+          <div class="table-wrap sheet-table" v-if="visibleRows.length">
+            <table><thead><tr>
+              <th>姓名 / 工号</th><th>出勤状态</th><th>成绩（0–100）</th><th>备注</th><th>已计学时</th><th>最近登记</th>
+            </tr></thead><tbody>
+            <tr v-for="row in visibleRows" :key="row.user_id ?? row.id" :class="{edited:changes.includes(row)}">
+              <td><strong>{{row.display_name}}</strong><small>{{row.employee_no || row.username || '—'}}</small></td>
+              <td>
+                <select v-if="canRecord" v-model="row.status" :aria-label="'出勤状态 · '+row.display_name">
+                  <option v-for="(name,key) in labels" :key="key" :value="key" :disabled="key==='REGISTERED'">{{ name }}</option>
+                </select>
+                <span v-else class="attendance-status" :class="row.status.toLowerCase()">{{labels[row.status]}}</span>
+              </td>
+              <td><input v-if="canRecord" v-model="row.score" type="number" min="0" max="100" step="1"
+                :disabled="row.status==='REGISTERED'" :aria-label="'培训成绩 · '+row.display_name" placeholder="选填"/>
+                <span v-else>{{row.score ?? '未评分'}}</span></td>
+              <td><input v-if="canRecord" v-model="row.note" maxlength="1000" :disabled="row.status==='REGISTERED'"
+                :aria-label="'记录备注 · '+row.display_name" placeholder="选填，记录现场情况"/>
+                <span v-else>{{row.note || '—'}}</span></td>
+              <td>{{hours(row.credited_hours)}} 小时</td>
+              <td>{{row.recorded_at?dateText(row.recorded_at):'—'}}<small v-if="changes.includes(row)">未保存</small></td>
+            </tr>
+            </tbody></table>
+          </div>
+          <Empty v-else title="没有匹配的参训记录" text="请调整搜索或筛选条件。"/>
+          <form v-if="canRecord" class="sheet-save" @submit.prevent="saveAttendance">
+            <label class="field"><span>登记或更正原因</span>
+              <input v-model="reason" required maxlength="1000" placeholder="例如，根据现场签到表核实登记" /></label>
+            <p v-if="invalidScore" class="score-error" role="status">成绩须为 0 至 100 的整数。</p>
+            <div class="btn-row">
+              <button class="btn white" type="button" @click="restore" :disabled="!changes.length || ui.busy>0">撤销修改</button>
+              <button class="btn" :disabled="ui.busy>0 || !changes.length || !reason.trim() || invalidScore">保存 {{ changes.length }} 条记录</button>
+            </div>
+          </form>
+        </div>
+      </template>
+      <Empty v-else title="未找到可访问的场次" />
+    </LoadState>
+  </template>
+  <template v-else>
   <div class="page-heading">
     <div>
       <p class="eyebrow">OFFLINE LEARNING</p>
@@ -301,24 +379,7 @@ function hours(value) {
           ><span>结束时间（北京时间）</span
           ><input v-model="form.endAt" type="datetime-local" required
         /></label>
-        <fieldset class="offline-members span-2">
-          <legend>参加员工（可多选）</legend>
-          <input
-            class="offline-search"
-            v-model="search"
-            placeholder="搜索员工姓名"
-            aria-label="搜索线下参训员工"
-          />
-          <div v-if="users.length" class="check-list">
-            <label v-for="user in users" :key="user.id"
-              ><input type="checkbox" v-model="form.userIds" :value="user.id" />{{
-                user.display_name
-              }}</label
-            >
-          </div>
-          <p v-else class="caption">当前计划和课程下暂无可选的启用员工。</p>
-          <small>已选 {{ form.userIds.length }} 人。更换计划或课程后需要重新勾选。</small>
-        </fieldset>
+        <ParticipantPicker v-model="form.userIds" class="span-2" :users="users" label="线下参训员工"/>
         <p class="notice span-2">
           培训安排将发送到员工消息中心。内训师可安排自己课程的学员，关联计划时人员须已加入该计划。
         </p>
@@ -340,80 +401,7 @@ function hours(value) {
       </footer>
     </form></Modal
   >
-  <Modal v-if="detail" :title="detail.session.title + ' · 参训记录'" wide @close="detail = null"
-    ><div class="offline-detail-info">
-      <p>
-        <strong>{{ detail.session.instructor_name }}</strong> · {{ detail.session.location }}
-      </p>
-      <p>{{ dateText(detail.session.start_at) }} 至 {{ dateText(detail.session.end_at) }}</p>
-      <p v-if="detail.session.plan_title">关联计划：{{ detail.session.plan_title }}</p>
-    </div>
-    <p v-if="detail.can_manage" class="notice">
-      {{
-        canRecord
-          ? '请按实际出勤情况登记，可补充成绩和备注。更正记录需填写原因并通知员工。'
-          : '培训尚未开始，可以查看名单；开始后可登记出勤。'
-      }}
-    </p>
-    <div class="attendance-list">
-      <article v-for="row in attendance" :key="row.user_id ?? row.id" class="attendance-row">
-        <header>
-          <strong>{{ row.display_name }}</strong
-          ><span class="attendance-status" :class="row.original.status.toLowerCase()">{{
-            labels[row.original.status]
-          }}</span
-          ><small>{{ hours(row.credited_hours) }} 小时</small>
-        </header>
-        <div v-if="canRecord" class="form-grid">
-          <label class="field"
-            ><span>出勤状态 · {{ row.display_name }}</span
-            ><select v-model="row.status">
-              <option value="REGISTERED" disabled>待签到</option>
-              <option value="PRESENT">出勤</option>
-              <option value="ABSENT">缺席</option>
-              <option value="EXCUSED">请假</option>
-            </select></label
-          ><label class="field"
-            ><span>培训成绩 · {{ row.display_name }}（可选）</span
-            ><input v-model="row.score" type="number" min="0" max="100" step="1" /></label
-          ><label class="field span-2"
-            ><span>记录备注 · {{ row.display_name }}（可选）</span
-            ><input v-model="row.note" maxlength="1000"
-          /></label>
-        </div>
-        <div v-else class="attendance-readonly">
-          <p>成绩：{{ row.score == null ? '未评分' : row.score + ' 分' }}</p>
-          <p>备注：{{ row.note || '—' }}</p>
-        </div>
-        <p v-if="row.recorded_at" class="caption">最近登记：{{ dateText(row.recorded_at) }}</p>
-      </article>
-    </div>
-    <form v-if="canRecord" @submit.prevent="saveAttendance">
-      <label class="field section-spacer"
-        ><span>登记或更正原因</span
-        ><textarea
-          v-model="reason"
-          required
-          maxlength="1000"
-          rows="2"
-          placeholder="例如：根据现场签到表核实登记"
-        />
-      </label>
-      <p v-if="invalidScore" class="score-error" role="status">成绩须为0至100的整数。</p>
-      <footer class="form-actions">
-        <button type="button" class="btn white" @click="detail = null">取消</button
-        ><button
-          class="btn"
-          :disabled="ui.busy > 0 || !changes.length || !reason.trim() || invalidScore"
-        >
-          保存 {{ changes.length }} 条记录
-        </button>
-      </footer>
-    </form>
-    <footer v-else class="form-actions">
-      <button class="btn white" @click="detail = null">关闭</button>
-    </footer></Modal
-  >
+  </template>
 </template>
 <style scoped>
 .offline-overview {
@@ -556,81 +544,27 @@ function hours(value) {
   line-height: 1.9;
   margin-top: 9px;
 }
-.offline-detail-info {
-  font-size: 12px;
-  color: #7f96b2;
-  line-height: 2.1;
-  margin-bottom: 19px;
-  overflow-wrap: anywhere;
-}
-.offline-detail-info strong {
-  color: #526f94;
-}
-.attendance-list {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 15px;
-  margin-top: 20px;
-}
-.attendance-row {
-  border: 1px solid #e4ebf5;
-  border-radius: 8px;
-  padding: 17px;
-  min-width: 0;
-}
-.attendance-row header {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  flex-wrap: wrap;
-  margin-bottom: 17px;
-}
-.attendance-row strong {
-  color: #48678f;
-  font-size: 13px;
-}
-.attendance-row header > small {
-  font-size: 10px;
-  color: #98abc2;
-  margin-left: auto;
-}
-.attendance-row .field span {
-  font-size: 10px;
-}
-.attendance-row .form-grid {
-  gap: 13px;
-}
-.attendance-row .caption {
-  font-size: 9px;
-  line-height: 1.9;
-  margin-top: 14px;
-}
-.attendance-readonly p {
-  color: #7891b0;
-  font-size: 12px;
-  line-height: 1.9;
-  overflow-wrap: anywhere;
-}
-.score-error {
-  font-size: 11px;
-  color: #b66773;
-  margin-top: 10px;
-}
-@media (max-width: 850px) {
-  .offline-overview {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .offline-overview .notice {
-    grid-column: span 2;
-  }
-  .offline-grid {
-    grid-template-columns: 1fr;
-  }
-  .offline-card {
-    padding: 20px;
-  }
-  .attendance-list {
-    grid-template-columns: 1fr;
-  }
+.sheet-tools,.sheet-save{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.sheet-tools{margin-bottom:12px}
+.sheet-tools h2{margin-right:auto}
+.sheet-tools small,.sheet-table small{font-size:12px;color:#526782;font-weight:400}
+.sheet-tools input{width:235px}
+.sheet-table{margin-top:18px;max-height:55vh;overflow:auto}
+.sheet-table table{min-width:820px}
+.sheet-table th{position:sticky;top:0;background:#f1f6fd;z-index:1}
+.sheet-table td{padding:15px 12px}
+.sheet-table small{display:block;margin-top:5px}
+.sheet-table .edited{background:#fffbeb}
+.sheet-table select,.sheet-table input[type=number]{width:106px}
+.sheet-table input:not([type=number]){width:100%;min-width:180px}
+.sheet-save{align-items:end;margin-top:20px}
+.sheet-save .field{flex:1;min-width:min(300px,100%)}
+.score-error{font-size:13px;color:#a52727}
+@media(max-width:760px){
+ .sheet-tools input{width:100%}
+ .attendance-sheet{padding:15px}
+ .sheet-tools h2{width:100%}
+ .sheet-save .btn-row{width:100%;justify-content:flex-end}
+ .offline-grid,.offline-overview,.offline-card{grid-template-columns:1fr}
 }
 </style>

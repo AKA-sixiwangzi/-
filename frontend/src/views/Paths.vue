@@ -1,4 +1,5 @@
 <script setup>
+import ParticipantPicker from '../components/ParticipantPicker.vue'
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, perform, ui, session } from '../lib/api.js'
@@ -144,7 +145,7 @@ async function submit() {
             >申请补充课程<Icon name="right" :size="13"
           /></RouterLink>
           <p class="caption">
-            完成阶段课程并通过关联考试，即可解锁下一阶段。已有有效学习结果可复用。
+            {{session.mode==='demo'?'已授权课程可随时学习。阶段考试和通关按顺序开放，提前完成的课程会保留进度。':'完成阶段课程并通过关联考试，即可解锁下一阶段。'}}
           </p>
         </div>
         <div class="btn-row" v-if="manage">
@@ -208,17 +209,18 @@ async function submit() {
                     ? '已通关'
                     : item.unlocked
                       ? '当前阶段'
-                      : '完成前序阶段后解锁'
+                      : session.mode==='demo' ? '可提前学习' : '完成前序阶段后解锁'
               }}</span>
             </header>
             <div v-if="!manage && !item.unlocked" class="locked-summary">
               <Icon name="lock" :size="16"/>
               <div>
                 <strong>{{ item.stage_lock || '请先通过前序阶段' }}</strong>
-                <span>通关后开放 {{ item.courses.length }} 门课程<span v-if="item.exams.length">、{{ item.exams.length }} 场考试</span></span>
+                <span v-if="session.mode==='demo'">已授权课程可提前学习{{ item.exams.length?'，阶段考试暂未开放':'' }}</span>
+                <span v-else>通关后开放 {{ item.courses.length }} 门课程</span>
               </div>
             </div>
-            <template v-else>
+            <template v-if="manage || item.unlocked || session.mode==='demo'">
             <div class="stage-courses">
               <RouterLink v-for="c in item.courses" :key="c.id" :to="'/courses/' + c.id"
                 ><span class="stage-course-icon"><Icon name="book" :size="20" /></span>
@@ -231,7 +233,8 @@ async function submit() {
             </div>
             <div class="stage-exams" v-for="e in item.exams" :key="e.id">
               <Icon name="exam" :size="17" /><span>{{ e.title }}</span
-              ><RouterLink :to="session.mode === 'demo' ? '/exams?exam=' + e.id : '/exams'" class="text-link"
+              ><small v-if="!manage && !item.unlocked">待前序通关</small>
+              <RouterLink v-else :to="session.mode === 'demo' ? '/exams?exam=' + e.id : '/exams'" class="text-link"
                 >{{ e.passed ? '已通过' : '前往考试中心' }}<Icon name="right" :size="13"
               /></RouterLink>
             </div>
@@ -354,16 +357,9 @@ async function submit() {
             </select></label
           >
           <div class="field span-2">
-            <span
-              >选择员工 <small class="muted">已选 {{ form.userIds.length }} 人</small></span
-            >
-            <div class="check-list">
-              <label v-for="u in eligibleUsers" :key="u.id"
-                ><input type="checkbox" v-model="form.userIds" :value="u.id" />{{
-                  u.display_name
-                }}</label
-              >
-            </div>
+            <span>选择员工</span>
+            <ParticipantPicker v-if="eligibleUsers.length" v-model="form.userIds" :users="eligibleUsers"
+              :departments="org.departments" label="路线员工" />
             <p v-if="!eligibleUsers.length" class="scope-empty">
               {{
                 !form.departmentId || !form.positionId
@@ -541,6 +537,7 @@ async function submit() {
   z-index: 1;
 }
 .locked-summary {
+  margin-bottom:14px;
   display:flex;
   gap:12px;
   align-items:center;

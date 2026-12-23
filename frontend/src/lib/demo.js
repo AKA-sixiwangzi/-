@@ -1,3 +1,6 @@
+import { dispatchHomework } from './demo-homework.js'
+import { saveMaterialPaper } from './material-paper.js'
+import { canStudy, grantEnrollment, migratePublicSignups, setVisibility } from './course-access.js'
 import { approveRevision } from './academy-catalog.js'
 import { stageAccess, orderedStages } from './stage-access.js'
 import { enrichAcademy } from './electives.js'
@@ -18,6 +21,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
     try {
       const state = JSON.parse(storage.getItem(DEMO_KEY)) || fresh()
       state.learningRequests ||= []
+      if (!state.accessVersion) migratePublicSignups(state)
       state.materialAcknowledgements ||= []
       state.offlineSessions ||= []
       state.offlineAttendance ||= []
@@ -167,12 +171,10 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
                 : 0,
           }
         })
-    const enrolled = (u, c) => s.enrollments.find((e) => e.user_id === u && e.course_id === c)
+    const enrolled = (u, c) => s.enrollments.find((e) => e.user_id === u && e.course_id === c &&
+      (e.source !== 'PUBLIC' || course(c).elective))
     const done = (u, c) => !!enrolled(u, c)?.completed
-    const grant = (u, c) => {
-      if (!enrolled(u, c))
-        s.enrollments.push({ user_id: u, course_id: c, completed: false, enrolled_at: iso() })
-    }
+    const grant = (u, c) => grantEnrollment(s,u,c,iso())
     const idsFor = (ids, label, limit) => {
       if (
         !Array.isArray(ids) ||
@@ -228,6 +230,8 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
     const userSummary = (user) => ({
       id: user.id,
       display_name: user.display_name,
+      username: user.username,
+      employee_no: user.employee_no,
       department_id: user.department_id,
       position_id: user.position_id,
       grade_id: user.grade_id,
@@ -326,12 +330,11 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       if (a.user_id === me.id && a.status === 'IN_PROGRESS' && now() >= a.deadline_ms) finish(a)
     }
     const access = stageAccess(s, me.id)
-    const ensureUnlocked = (courseId) => {
-      const lock = access.courseLocks.get(courseId)
-      if (lock) fail(lock.stage_lock, 403)
+    const ensureAccess = (courseId) => {
+      if (!canStudy(s, me.id, course(courseId))) fail('课程未分配或尚未发布',403)
     }
     const courseTask = (c) => ({
-      ...course(c), completed: done(me.id, c) ? 1 : 0, ...access.courseLocks.get(c),
+      ...course(c), completed: done(me.id, c) ? 1 : 0,
     })
     const attemptView = (a) => {
       const e = s.exams.find((x) => x.id === a.exam_id),
@@ -369,7 +372,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       course,
       manage,
       enrolled,
-      ensureUnlocked,
+      ensureAccess,
       progress,
       done,
       grant,
@@ -381,14 +384,19 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
     }
     const content = createDemoContent(featureContext)
     const plans = createDemoPlans({ ...featureContext, content })
-    const feature = content.dispatch(path, method, body)
+    const homework = dispatchHomework(featureContext, path, method, body)
+    const feature = homework.handled ? homework : content.dispatch(path, method, body)
     const handledFeature = feature.handled ? feature : plans.dispatch(path, method, body)
     if (handledFeature.handled) {
       save(s)
       return structuredClone(handledFeature.result)
     }
     let result
-    if (path === '/me')
+    if (/^\/courses\/\d+\/paper-from-material$/.test(path) && method === 'POST')
+      result = saveMaterialPaper(featureContext,id,body)
+    else if (/^\/admin\/courses\/\d+\/visibility$/.test(path) && method === 'PUT')
+      result = setVisibility(featureContext,id,body)
+    else if (path === '/me')
       result = {
         user: me,
         roles: me.roles,
@@ -491,19 +499,19 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       result = { user_count: userIds.length, course_count: courseIds.length }
     } else if (/^\/courses\/\d+\/join$/.test(path) && method === 'POST') {
       const c=course(id)
-      ensureUnlocked(id)
+      ensureAccess(id)
       if (!c.elective || c.status!=='PUBLISHED') fail('这门课未开放自主选修',403)
       if (!enrolled(me.id,id)) {
-        grant(me.id,id)
+        grantEnrollment(s, me.id, id, iso(), 'PUBLIC')
         log('ELECTIVE_JOIN',id,c.title)
       }
       result = enrolled(me.id,id)
     } else if (path === '/courses' && method === 'GET')
       result = s.courses.filter(
-        (c) => c.status === 'PUBLISHED' && (isAdmin || enrolled(me.id, c.id)),
+        (c) => c.status === 'PUBLISHED' && (isAdmin || canStudy(s, me.id, c)),
       )
     else if (path === '/courses' && method === 'POST') {
-      result = { ...body, id: next(s.courses), owner_id: me.id, status: 'DRAFT', tone: 'craft' }
+      result = { ...body, id: next(s.courses), owner_id: me.id, status: 'DRAFT', tone: 'craft', elective:false }
       s.courses.push(result)
       log('COURSE_CREATE', result.id, body.title)
     } else if (path === '/teaching/courses') result = s.courses.filter((c) => c.owner_id === me.id)
@@ -537,12 +545,11 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       if (method === 'PUT') {
         manage(id)
         if (!['DRAFT', 'REJECTED'].includes(c.status)) fail('已发布课程不可编辑')
-        Object.assign(c, body, { status: 'DRAFT' })
+        Object.assign(c, body, { status: 'DRAFT', elective: c.elective })
         result = c
       } else {
-        if (!isAdmin && c.owner_id !== me.id) ensureUnlocked(id)
         if (c.status==='ARCHIVED' && !isAdmin) fail('课程已归档',403)
-        if (!isAdmin && c.owner_id !== me.id && !(c.status === 'PUBLISHED' && enrolled(me.id, id)))
+        if (!isAdmin && c.owner_id !== me.id && !canStudy(s, me.id, c))
           fail('课程未分配或尚未发布', 403)
         result = {
           course: c,
@@ -571,16 +578,16 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       result = s.reviews.filter((r) => r.course_id === id)
     } else if (path === '/learning/courses')
       result = s.enrollments
-        .filter((e) => e.user_id === me.id && course(e.course_id).status==='PUBLISHED')
-        .map((e) => ({ ...course(e.course_id), ...e, id: e.course_id, ...access.courseLocks.get(e.course_id) }))
+        .filter((e) => e.user_id === me.id && canStudy(s,me.id,course(e.course_id)))
+        .map((e) => ({ ...course(e.course_id), ...e, id: e.course_id }))
     else if (/^\/courses\/\d+\/progress$/.test(path)) {
       if (!enrolled(me.id, id)) fail('课程未分配', 403)
-      ensureUnlocked(id)
+      ensureAccess(id)
       result = progress(me.id, id)
     } else if (/^\/courses\/\d+\/learners$/.test(path)) {
       manage(id)
       result = s.enrollments
-        .filter((e) => e.course_id === id)
+        .filter((e) => e.course_id === id && enrolled(e.user_id,id))
         .map((e) => ({
           ...s.users.find((u) => u.id === e.user_id),
           password: undefined,
@@ -594,7 +601,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       const l = s.lessons.find((l) => l.id === id) || fail('章节不存在', 404)
       if (!enrolled(me.id, l.course_id) || course(l.course_id).status !== 'PUBLISHED')
         fail('无权学习此课程', 403)
-      ensureUnlocked(l.course_id)
+      ensureAccess(l.course_id)
       const prior = s.sessions.find(
         (t) => t.user_id === me.id && t.active && now() - t.last < 30000,
       )
@@ -621,7 +628,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
         t = s.sessions.find((t) => t.id === sid && t.user_id === me.id) || fail('会话不存在', 404),
         l = s.lessons.find((l) => l.id === t.lesson_id),
         old = s.events.find((e) => e.session === sid && e.seq === body.seq)
-      ensureUnlocked(l.course_id)
+      ensureAccess(l.course_id)
       if (old) result = { duplicate: true, event: old }
       else {
         if (!t.active) fail('会话已失效')
@@ -679,7 +686,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
     } else if (path === '/learning/stop')
       s.sessions.filter((t) => t.user_id === me.id).forEach((t) => (t.active = false))
     else if (path === '/plans' && method === 'GET')
-      result = s.plans.filter((p) => isAdmin || p.userIds.includes(me.id))
+      result = s.plans.filter(p => isAdmin || (p.status === 'PUBLISHED' && p.userIds.includes(me.id)))
     else if (/^\/plans\/\d+\/publish$/.test(path)) {
       admin()
       const p = s.plans.find((p) => p.id === id) || fail('计划不存在', 404)
@@ -694,10 +701,10 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       })
     } else if (/^\/plans\/\d+$/.test(path)) {
       const p = s.plans.find((p) => p.id === id) || fail('计划不存在', 404)
-      if (!isAdmin && !p.userIds.includes(me.id)) fail('无权查看', 403)
+      if (!isAdmin && (p.status !== 'PUBLISHED' || !p.userIds.includes(me.id))) fail('无权查看', 403)
       result = {
         plan: p,
-        progress: p.courseIds.map(courseTask),
+        progress: p.courseIds.filter(c => isAdmin || canStudy(s,me.id,course(c))).map(courseTask),
         exams: p.examIds.map((e) => ({
           ...s.exams.find((x) => x.id === e),
           passed: s.attempts.some((a) => a.exam_id === e && a.user_id === me.id && a.passed)
@@ -777,7 +784,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
           return {
             ...row,
             stage: t,
-            courses: t.courseIds.map(courseTask),
+            courses: t.courseIds.filter(c => isAdmin || canStudy(s,me.id,course(c))).map(courseTask),
             exams: isAdmin ? s.exams.filter(e => e.stage_id === t.id) : row.exams,
           }
         }),
@@ -802,15 +809,15 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
         .map((e) => {
           const history = s.attempts.filter(a => a.exam_id === e.id && a.user_id === me.id)
           const attempts = history.map(({ answers, events, ...summary }) => summary)
-          const prerequisites = e.courseIds.map(courseTask)
+          const prerequisites = e.courseIds.map(c => canStudy(s,me.id,course(c)) ? courseTask(c)
+            : {id: c, restricted:true, title:'待授权课程',completed:0})
           const stage_lock = access.examLock(e)
           let zone = stage_lock || prerequisites.some(c => !c.completed) ? 'LEARNING_REQUIRED' : 'READY'
           if (attempts.some(a => a.status === 'IN_PROGRESS')) zone = 'IN_PROGRESS'
           else if (attempts.some(a => a.passed)) zone = 'COMPLETED'
           else if (attempts.some(a => a.status === 'PENDING_GRADE')) zone = 'PENDING_GRADE'
           else if (attempts.length && zone === 'READY') zone = 'RETAKE'
-          const path_id = access.stages.get(e.stage_id)?.path_id ||
-            prerequisites.find(c => c.stage_lock)?.locked_path_id
+          const path_id = access.stages.get(e.stage_id)?.path_id
           return { exam: e, attempts, prerequisites, zone, stage_lock, path_id }
         })
     else if (path === '/exams' && method === 'POST') {
@@ -1085,7 +1092,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       admin()
       result = s.audit.toReversed()
     } else if (path === '/dashboards/personal') {
-      const es = s.enrollments.filter((e) => e.user_id === me.id)
+      const es = s.enrollments.filter(e => e.user_id === me.id && (e.source !== 'PUBLIC' || course(e.course_id).elective))
       result = {
         summary: {
           assigned_courses: es.length,
@@ -1095,7 +1102,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
             .reduce((sum, x) => sum + x.end - x.start, 0),
           passed_attempts: s.attempts.filter((a) => a.user_id === me.id && a.passed).length,
         },
-        courses: es.map((e) => ({ ...course(e.course_id), ...e, id: e.course_id, ...access.courseLocks.get(e.course_id) })),
+        courses: es.map((e) => ({ ...course(e.course_id), ...e, id: e.course_id })),
       }
     } else if (path === '/dashboards/teaching')
       result = s.courses
@@ -1173,7 +1180,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
         )
     else if (/^\/courses\/\d+\/ai\/ask$/.test(path)) {
       if (!enrolled(me.id, id)) fail('课程未分配', 403)
-      ensureUnlocked(id)
+      ensureAccess(id)
       if (s.attempts.some((a) => a.user_id === me.id && a.status === 'IN_PROGRESS'))
         fail('正式考试期间暂停课程答疑')
       const m = s.materials.find((m) => m.course_id === id)
@@ -1199,44 +1206,12 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
         source: 'AI',
       }))
       s.questions.push(...result)
-    } else if (/^\/courses\/\d+\/coursework$/.test(path)) {
-      const c = course(id),
-        teacher = isAdmin || c.owner_id === me.id
-      if (!teacher) ensureUnlocked(id)
-      if (!teacher && !enrolled(me.id, id)) fail('课程未分配', 403)
-      result = {
-        assignments: s.assignments.filter((a) => a.course_id === id),
-        submissions: s.submissions.filter(
-          (a) =>
-            s.assignments.some((t) => t.id === a.assignment_id && t.course_id === id) &&
-            (teacher || a.user_id === me.id),
-        ),
-      }
-    } else if (/^\/courses\/\d+\/assignments$/.test(path)) {
-      manage(id)
-      result = { id: next(s.assignments), course_id: id, ...body }
-      s.assignments.push(result)
-    } else if (/^\/assignments\/\d+\/submissions$/.test(path)) {
-      const a = s.assignments.find((a) => a.id === id) || fail('作业不存在')
-      if (!enrolled(me.id, a.course_id)) fail('课程未分配', 403)
-      ensureUnlocked(a.course_id)
-      let sub = s.submissions.find((x) => x.assignment_id === id && x.user_id === me.id)
-      if (!sub) {
-        sub = { id: next(s.submissions), assignment_id: id, user_id: me.id }
-        s.submissions.push(sub)
-      }
-      Object.assign(sub, body, { score: null, feedback: null })
-    } else if (/^\/submissions\/\d+\/grade$/.test(path)) {
-      const sub = s.submissions.find((x) => x.id === id) || fail('提交不存在')
-      manage(s.assignments.find((a) => a.id === sub.assignment_id).course_id)
-      if (sub.user_id === me.id) fail('不能给自己评分')
-      Object.assign(sub, body, { graded_at: iso() })
     } else if (/^\/courses\/\d+\/feedback$/.test(path)) {
       if (method === 'GET') {
         manage(id)
         result = s.feedback.filter((f) => f.course_id === id)
       } else {
-        ensureUnlocked(id)
+        ensureAccess(id)
         if (!done(me.id, id)) fail('完成课程后可评价')
         s.feedback = s.feedback.filter((f) => !(f.course_id === id && f.user_id === me.id))
         s.feedback.push({ ...body, course_id: id, user_id: me.id })

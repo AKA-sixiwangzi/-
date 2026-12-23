@@ -133,12 +133,6 @@ const attempts = computed(() =>
               <td>{{ dateText(c.completed_at) }}</td>
               <td>
                 <span v-if="c.status==='ARCHIVED'">历史结果 · 已归档</span>
-                <RouterLink
-                  v-else-if="c.stage_lock"
-                  :to="{ path: '/paths', query: { path: c.locked_path_id } }"
-                  class="text-link"
-                  :title="c.stage_lock"
-                >查看解锁条件</RouterLink>
                 <RouterLink v-else :to="'/courses/' + c.id" class="text-link">{{
                   c.completed ? '复习课程' : '继续学习'
                 }}</RouterLink>

@@ -1,3 +1,4 @@
+import { grantEnrollment } from './course-access.js'
 // Demo-only course development requests. The source courses and their enrollment
 // records remain the same objects used by the course classroom and review queue.
 const next = (rows) => Math.max(0, ...rows.map((r) => Number(r.id) || 0)) + 1
@@ -21,15 +22,15 @@ export function addNeed(s, actorId, form) {
   const { title, category, audience, goal, delivery, due } = form
   requireValue([title,category,audience,goal].every((t) => t?.trim()), '请填写主题、类别、受众和学习目标')
   const rows = (s.newCourseNeeds ||= [])
-  const row = { id: next(rows), title: title.trim(), category: category.trim(), audience: audience.trim(),
+  const row = { id: next(rows), kind: form.kind==='ACCESS'?'ACCESS':'NEW', title: title.trim(), category: category.trim(), audience: audience.trim(),
     goal: goal.trim(), delivery, due, requester: actorId, created: when(), status: 'OPEN' }
   rows.push(row)
   s.users.filter((u) => u.active && u.roles.includes('ADMIN') && u.id !== actorId)
-    .forEach((u) => notice(s, u.id, '有新课程需求待受理', row.title))
+    .forEach((u) => notice(s, u.id, row.kind==='ACCESS'?'个人加课申请待处理':'有新课程需求待受理', row.title))
   audit(s, actorId, 'NEED_CREATE', row.id, row.title)
   return row
 }
-export function processNeed(s, actorId, id, { action, assignee, target, note }) {
+export function processNeed(s, actorId, id, { action, assignee, target, note, courseId }) {
   member(s, actorId, true)
   const rows = s.newCourseNeeds || []
   const row = rows.find((r) => r.id === id)
@@ -37,7 +38,15 @@ export function processNeed(s, actorId, id, { action, assignee, target, note }) 
   requireValue(row.requester !== actorId, '请另一位组织发展部人员受理本人的需求')
   requireValue(note?.trim(), '请填写处理说明')
   let message
-  if (action === 'ASSIGN') {
+  if (action === 'GRANT') {
+    const course = s.courses.find(c => c.id === courseId && c.status === 'PUBLISHED')
+    requireValue(course, '请选择已发布的课程')
+    requireValue(!rows.some(n => n.target === id), '存在合并需求，请逐人确认授权范围')
+    member(s, row.requester)
+    grantEnrollment(s,row.requester,course.id,when())
+    row.course = course.id
+    message = '已为你开通《' + course.title + '》'
+  } else if (action === 'ASSIGN') {
     const author = member(s, assignee)
     const draft = {
       id: next(s.courses), owner_id: assignee, title: row.title, category: row.category,
@@ -48,8 +57,9 @@ export function processNeed(s, actorId, id, { action, assignee, target, note }) 
     message = '已交由' + author.display_name + '开发'
     notice(s, assignee, '课程开发已指派', row.title + '，请在我的课程创作中编辑草稿。' + note)
   } else if (action === 'MERGE') {
+    requireValue(row.kind !== 'ACCESS','个人加课申请请单独处理')
     const destination = rows.find((n) => n.id === target)
-    requireValue(destination && target !== id && ['OPEN', 'ASSIGN'].includes(destination.status),
+    requireValue(destination && destination.kind !== 'ACCESS' && target !== id && ['OPEN', 'ASSIGN'].includes(destination.status),
       '请选择另一条未合并的在办需求')
     requireValue(!rows.some((n) => n.target === id), '已归并其他申请的主需求不能再次合并')
     row.target = target
@@ -60,7 +70,7 @@ export function processNeed(s, actorId, id, { action, assignee, target, note }) 
   }
   Object.assign(row, { status: action, reviewer: actorId, reviewed: when(), note: note.trim() })
   for (const n of rows.filter((r) => r === row || r.target === id)) {
-    notice(s, n.requester, '新课需求处理进度', n.title + ' · ' + message + '。' + note)
+    notice(s, n.requester, n.kind==='ACCESS'?'个人加课处理进度':'新课需求处理进度', n.title + ' · ' + message + '。' + note)
   }
   audit(s, actorId, 'NEED_' + action, id, message + '。' + note)
 }
@@ -78,7 +88,9 @@ export const revision = (c) => c.revision || (c.id === 1 ? 2 : 1)
 export const family = (c) => c.family_id || c.id
 export function blockers(s, id) {
   const items = []
-  if (s.enrollments.some((e) => e.course_id === id && !e.completed)) items.push('在读学员')
+  const course = s.courses.find((c) => c.id === id)
+  if (s.enrollments.some((e) => e.course_id === id && !e.completed &&
+    (e.source !== 'PUBLIC' || course?.elective))) items.push('在读学员')
   if (s.plans.some((p) => p.status !== 'CLOSED' && p.courseIds?.includes(id))) items.push('培训计划')
   if (s.paths.some((p) => p.stages.some((stage) => stage.courseIds?.includes(id)))) items.push('成长路线')
   if (s.planReviews?.some((p) => p.status === '待评审' && p.courseIds?.includes(id))) items.push('待评审计划')
@@ -117,6 +129,7 @@ export function approveRevision(s, draft, actor) {
   requireValue(draft.owner_id !== actor.id, '不能审核自己创建的课程')
   const holds = blockers(s, original.id)
   requireValue(!holds.length, '暂缓切换，原版仍关联' + holds.join('、') + '。请先处理相关安排。')
+  draft.elective = !!original.elective
   original.status = 'ARCHIVED'
   original.archived_at = when()
   original.replaced_by = draft.id

@@ -1,10 +1,8 @@
-import { stageAccess } from './stage-access.js'
+import { canStudy } from './course-access.js'
 import { coverage } from './rules.js'
 
 export function academicCatalog(state, uid) {
-  const { courseLocks } = stageAccess(state, uid)
-  const all = state.courses.filter(c => c.status === 'PUBLISHED')
-  const visible = all.filter(c => c.elective || state.enrollments.some(r=>r.user_id===uid && r.course_id===c.id))
+  const visible = state.courses.filter(c => canStudy(state,uid,c))
   return visible.map(c=>{
     const mine = state.enrollments.find(r=>r.user_id===uid && r.course_id===c.id)
     const lessons = state.lessons.filter(l=>l.course_id===c.id).sort((a,b)=>a.sort_order-b.sort_order)
@@ -17,13 +15,6 @@ export function academicCatalog(state, uid) {
         seg.reduce((n,s)=>n+s.end-s.start,0)>=l.duration_seconds*l.time_threshold
     })
     const teacher=state.users.find(u=>u.id===c.owner_id)?.display_name||'学院内训师'
-    const lock = courseLocks.get(c.id)
-    if (lock) return {
-      ...c, ...lock, teacher, joined: !!mine, complete: !!mine?.completed,
-      lessons: [], materials: [], assignments: [], exams: [],
-      saved: (state.savedCourses||[]).some(x=>x.user===uid&&x.course===c.id),
-      updated: 0, format: lessons.length ? '视频课' : '图文课',
-    }
     const assignments=state.assignments.filter(a=>a.course_id===c.id)
     const exams=state.exams.filter(e=>e.userIds.includes(uid)&&e.courseIds.includes(c.id))
     const percent = Math.round((done.length+acknowledged.length)*100/Math.max(1,lessons.length+required.length))
@@ -39,6 +30,6 @@ export function searchCatalog(courses, query, category, condition){
   return courses.filter(c=>
     (!key||[c.title,c.teacher,c.category,c.description].join(' ').toLowerCase().includes(key))&&
     (!category||category===c.category)&&
-    (!condition||({open:!c.stage_lock&&!c.joined&&c.elective,joined:c.joined,done:c.complete,todo:c.joined&&!c.complete,video:c.format==='视频课',text:c.format==='图文课'})[condition])
+    (!condition||({open:!c.joined&&c.elective,public:c.elective,joined:c.joined,done:c.complete,todo:c.joined&&!c.complete,video:c.format==='视频课',text:c.format==='图文课'})[condition])
   )
 }

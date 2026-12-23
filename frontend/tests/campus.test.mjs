@@ -37,7 +37,8 @@ test('选修加入与阅读确认可重试，学习成果及积分只计一次',
   }
   assert.equal(learnerPoints(db.read(),7),before+10)
   assert.ok(academicCatalog(db.read(),7).find(c=>c.id===9).complete)
-  assert.throws(()=>call('/courses/9',9),{status:403})
+  assert.equal(call('/courses/9',9).course.id,9)
+  assert.ok(!db.read().enrollments.some(e=>e.course_id===9 && e.user_id===9))
 })
 
 test('私人笔记按用户隔离，讨论在同课学员间共享，未授权人不能访问',()=>{

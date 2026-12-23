@@ -17,25 +17,22 @@ const query=ref(String(route.query.q||'')), category=ref(''), condition=ref(''),
 const tab=ref(['work','notes','saved'].includes(route.query.tab)?route.query.tab:'mine')
 const library=computed(()=>academicCatalog(state.value,uid))
 const mine=computed(()=>library.value.filter(c=>c.joined).sort((a,b)=>
-  Number(!!a.stage_lock)-Number(!!b.stage_lock)||Number(a.complete)-Number(b.complete)||b.updated-a.updated))
-const available=computed(()=>library.value.filter(c=>!c.stage_lock))
-const openMine=computed(()=>mine.value.filter(c=>!c.stage_lock))
-const nextLock=computed(()=>mine.value.find(c=>c.stage_lock))
+  Number(a.complete)-Number(b.complete)||b.updated-a.updated))
 const saved=computed(()=>library.value.filter(c=>c.saved))
-const current=computed(()=>available.value.find(c=>c.id===Number(route.params.id)))
-const featured=computed(()=>['solar','safety','ai'].map(t=>available.value.find(c=>c.tone===t)).filter(Boolean))
-const focus=computed(()=>featured.value[slide.value]||available.value[0])
-const categories=computed(()=>[...new Set((home?available.value:library.value).map(c=>c.category))])
-const selected=computed(()=>study?(tab.value==='saved'?saved.value:mine.value):home?available.value:library.value)
+const current=computed(()=>library.value.find(c=>c.id===Number(route.params.id)))
+const featured=computed(()=>['solar','safety','ai'].map(t=>library.value.find(c=>c.tone===t)).filter(Boolean))
+const focus=computed(()=>featured.value[slide.value]||library.value[0])
+const categories=computed(()=>[...new Set(library.value.map(c=>c.category))])
+const selected=computed(()=>study?(tab.value==='saved'?saved.value:mine.value):library.value)
 const items=computed(()=>searchCatalog(selected.value,query.value,category.value,condition.value))
 const completed=computed(()=>mine.value.filter(c=>c.complete).length)
-const resume=computed(()=>openMine.value.find(c=>!c.complete&&c.percent>0)||openMine.value.find(c=>!c.complete))
+const resume=computed(()=>mine.value.find(c=>!c.complete&&c.percent>0)||mine.value.find(c=>!c.complete))
 const points=computed(()=>learnerPoints(state.value,uid))
 const activeExam=computed(()=>state.value.attempts.some(a=>a.user_id===uid&&a.status==='IN_PROGRESS'&&a.deadline_ms>Date.now()))
 const work=computed(()=>mine.value.flatMap(c=>c.assignments.map(a=>({...a,c,submission:state.value.submissions.find(sub=>sub.assignment_id===a.id&&sub.user_id===uid)}))))
-const notes=computed(()=>(state.value.studyNotes||[]).filter(n=>n.user_id===uid).map(n=>({...n,c:openMine.value.find(c=>c.id===n.course_id)})).filter(n=>n.c))
+const notes=computed(()=>(state.value.studyNotes||[]).filter(n=>n.user_id===uid).map(n=>({...n,c:mine.value.find(c=>c.id===n.course_id)})).filter(n=>n.c))
 const exams=computed(()=>state.value.exams.filter(e=>e.userIds.includes(uid)&&
- !e.courseIds.some(id=>mine.value.some(c=>c.id===id&&c.stage_lock))&&Date.parse(e.end_at)>Date.now()&&!state.value.attempts.some(a=>a.user_id===uid&&a.exam_id===e.id&&(a.passed||a.status==='PENDING_GRADE'))))
+ Date.parse(e.end_at)>Date.now()&&!state.value.attempts.some(a=>a.user_id===uid&&a.exam_id===e.id&&(a.passed||a.status==='PENDING_GRADE'))))
 const myPlan=computed(()=>state.value.plans.filter(p=>p.status==='PUBLISHED'&&p.userIds.includes(uid)).sort((a,b)=>Date.parse(a.due_at)-Date.parse(b.due_at))[0])
 const nickname=session.me.user.display_name
 const sectors=computed(()=>[
@@ -74,7 +71,7 @@ function studyTab(key){tab.value=key;clear();router.replace({path:'/study',query
        <div>
         <div class="course-meta">{{current.category}}　 /　 {{current.format}}　 /　 V{{ revision(current) }}</div>
         <h1>{{current.title}}</h1><p>{{current.description}}</p>
-        <div class="course-meta">内训师　{{current.teacher}}　 ·　 {{current.brief}}　 ·　 {{current.elective?'全员可选':'已分配'}}</div>
+        <div class="course-meta">内训师　{{current.teacher}}　 ·　 {{current.brief}}　 ·　 {{current.elective?'公共课程':'已分配'}}</div>
         <div class="btn-row"><button class="btn yellow" @click="start(current)"><Icon name="play" :size="16"/>{{label(current)}}</button>
         <button class="btn white" @click="save(current)"><Icon name="bookmark" :size="16"/>{{current.saved?'取消收藏':'收藏课程'}}</button></div>
        </div>
@@ -118,11 +115,6 @@ function studyTab(key){tab.value=key;clear();router.replace({path:'/study',query
           <h3>{{resume.title}}</h3>
           <div class="resume-progress"><div class="progress"><i :style="{width:resume.percent+'%'}"/></div><b>{{resume.percent}}%</b></div>
           <RouterLink class="btn full" :to="'/courses/'+resume.id"><Icon name="play" :size="16"/>{{label(resume)}}</RouterLink>
-        </template>
-        <template v-else-if="nextLock">
-          <h3>下一步 · 阶段通关</h3>
-          <small class="stage-hint">{{nextLock.stage_lock}}</small>
-          <RouterLink class="btn full" :to="'/paths?path='+nextLock.locked_path_id"><Icon name="route" :size="16"/>查看通关任务</RouterLink>
         </template>
         <template v-else><p class="course-meta">暂时没有待完成课程，可以自主选修。</p><RouterLink class="btn full" to="/courses">去课程中心</RouterLink></template>
       </aside>
@@ -168,7 +160,8 @@ function studyTab(key){tab.value=key;clear();router.replace({path:'/study',query
      <div class="catalog-title" v-if="!study">
        <h1>{{home?'课程推荐':'课程中心'}}</h1>
        <RouterLink v-if="home" to="/courses" class="text-link">全部课程<Icon name="right" :size="16"/></RouterLink>
-       <RouterLink v-else class="btn white" to="/needs"><Icon name="plus" :size="16"/>提出新课需求</RouterLink>
+       <div v-else class="btn-row"><RouterLink class="btn outline" to="/needs?apply=1">申请加课</RouterLink>
+       <RouterLink class="btn white" to="/needs"><Icon name="plus" :size="16"/>提出新课需求</RouterLink></div>
      </div>
      <section class="academy-filter" :class="{simple:home}">
       <div class="category-list"><button :class="{chosen:!category}" @click="category=''">全部分类</button>
@@ -176,7 +169,7 @@ function studyTab(key){tab.value=key;clear();router.replace({path:'/study',query
       <div class="class-query" v-if="!home">
        <input v-model="query" aria-label="搜索课程" placeholder="搜索课程名称、讲师或简介"/>
        <select aria-label="课程筛选" v-model="condition">
-        <option value="">全部课程</option><option v-if="!study" value="open">可选修</option><option value="joined">已加入</option>
+        <option value="">全部课程</option><option value="public">公共课程</option><option v-if="!study" value="open">可选修</option><option value="joined">已加入</option>
         <option value="todo">待完成</option><option value="done">已完成</option>
         <option value="video">视频课</option><option value="text">图文课</option>
        </select><span>共 {{items.length}} 门</span>
@@ -184,24 +177,14 @@ function studyTab(key){tab.value=key;clear();router.replace({path:'/study',query
      </section>
      <div class="class-grid">
       <article v-for="c in items" :key="c.id" class="class-tile">
-        <template v-if="c.stage_lock">
-          <div class="covered-tile"><Cover :course="c"/><span><Icon name="lock" :size="17"/>阶段未解锁</span></div>
-          <div class="class-info">
-            <h3>{{c.title}}</h3>
-            <p>{{c.stage_lock}}</p>
-            <footer><span>{{c.format}}</span><RouterLink :to="'/paths?path='+c.locked_path_id">查看解锁条件 →</RouterLink></footer>
-          </div>
-        </template>
-        <template v-else>
         <RouterLink :to="'/intro/'+c.id" :aria-label="'介绍：'+c.title"><Cover :course="c"/></RouterLink>
         <button class="collect" :class="{saved:c.saved}" :aria-label="(c.saved?'取消收藏':'收藏')+c.title" :aria-pressed="c.saved" @click="save(c)"><Icon name="bookmark" :size="16"/></button>
         <div class="class-info">
           <RouterLink :to="'/intro/'+c.id"><h3>{{c.title}}</h3></RouterLink>
           <p>讲师　{{c.teacher}}　 ·　 {{c.brief}}</p>
-          <footer><span :class="{free:!c.joined}">{{c.complete?'已完成':c.joined?'学习进度 '+c.percent+'%':'自主选修'}}</span>
+          <footer><span :class="{free:!c.joined}">{{c.complete?'已完成':c.joined?'学习进度 '+c.percent+'%':'公共课程'}}</span>
           <RouterLink :to="c.joined?'/courses/'+c.id:'/intro/'+c.id">{{c.joined?label(c):'查看课程'}} →</RouterLink></footer>
         </div>
-        </template>
       </article>
      </div>
      <div v-if="!items.length" class="panel">
@@ -217,13 +200,6 @@ function studyTab(key){tab.value=key;clear();router.replace({path:'/study',query
 </div>
 </template>
 <style scoped>
-.stage-hint { font-size:13px; color:#54708f; }
-.covered-tile { position:relative; }
-.covered-tile span {
-  position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
-  gap:7px; background:#09234199; color:#fff; font-size:14px; font-weight:600;
-}
-@media(max-width:600px) { .covered-tile span{font-size:12px} }
 .study-tools {
   display: flex;
   gap: 10px;

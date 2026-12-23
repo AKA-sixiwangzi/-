@@ -24,7 +24,7 @@ const { loading, error, reload } = useLoad(async () => {
     api('/exams'),
     api('/paths'),
   ])
-  info.value = {...r,courses:r.courses.filter(c=>c.status!=='ARCHIVED' && !c.stage_lock)}
+  info.value = {...r,courses:r.courses.filter(c=>c.status!=='ARCHIVED')}
   plans.value = p
   exams.value = e
   progress.value = {}

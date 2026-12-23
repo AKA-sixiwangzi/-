@@ -1,4 +1,5 @@
 <script setup>
+import CourseVisibility from '../components/CourseVisibility.vue'
 import { computed, ref } from 'vue'
 import { demo, session, perform, toast } from '../lib/api.js'
 import { blockers, family, newRevision, revision, sampleEdition } from '../lib/academy-catalog.js'
@@ -10,6 +11,7 @@ import Status from '../components/Status.vue'
 
 const admin = session.mode==='demo' && session.me?.roles.includes('ADMIN')
 const data = ref(admin ? demo.read() : null)
+const accessCourse=ref(null)
 const search=ref(''), tab=ref('全部'), category=ref(''), inspect=ref(null), edit=ref(null), reason=ref('')
 const name=(id)=>data.value.users.find((u)=>u.id===id)?.display_name||'—'
 const code=(id)=>'XN-'+String(id).padStart(3,'0')
@@ -46,6 +48,7 @@ async function create(){
   await perform(()=>{
     const state=demo.read()
     const draft=newRevision(state,session.demoId,edit.value.id,reason.value)
+    demo.save(state)
     data.value=state
     edit.value=null
     tab.value='全部'
@@ -96,12 +99,17 @@ async function create(){
             <p v-if="c.change_note || c.reason" class="note">{{c.change_note || c.reason}}</p>
           </div>
           <div class="btn-row">
+            <template v-if="c.status==='PUBLISHED'">
+              <span class="tag">{{c.elective?'公共课程':'仅授权可见'}}</span>
+              <button class="btn outline small" @click="accessCourse=c">课程权限</button>
+            </template>
             <RouterLink v-if="c.status==='PUBLISHED'" :to="'/courses/'+c.id+'?preview=1'" class="text-link">预览</RouterLink>
             <button class="text-link" @click="inspect=c">查看档案 <Icon name="right" :size="14"/></button>
           </div>
         </section>
       </div>
     </article>
+    <CourseVisibility v-if="accessCourse" :course="accessCourse" :state="data" @close="accessCourse=null" @saved="data=demo.read();accessCourse=null"/>
     <Modal v-if="inspect" title="课程版本档案" @close="inspect=null">
       <div class="file">
         <h2>V{{revision(inspect)}}　{{inspect.title}}</h2>

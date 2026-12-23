@@ -1,6 +1,6 @@
 <script setup>
 import { ref } from 'vue'
-import { api, perform } from '../lib/api.js'
+import { api, perform, session } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
 import { dateText } from '../lib/rules.js'
 import Icon from '../components/Icon.vue'
@@ -32,6 +32,8 @@ async function read(n) {
           <h3>{{ n.title }}</h3>
           <p>{{ n.body }}</p>
           <small>{{ dateText(n.created_at) }}</small>
+          <RouterLink v-if="session.mode==='demo' && session.me.roles.includes('ADMIN') && /待受理|加课申请待处理|新的员工加课需求/.test(n.title)" class="text-link" to="/learning-requests">　前往受理 →</RouterLink>
+          <RouterLink v-else-if="session.mode==='demo' && /个人加课处理进度|新课需求处理进度/.test(n.title)" class="text-link" to="/needs">　查看进度 →</RouterLink>
         </div>
         <button v-if="!n.read_at" class="text-link" @click="read(n)">标为已读</button
         ><span v-else class="caption">已读</span>

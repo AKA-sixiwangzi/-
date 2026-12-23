@@ -1,4 +1,6 @@
 <script setup>
+import { useRoute, useRouter } from 'vue-router'
+import { canStudy } from '../lib/course-access.js'
 import { computed, ref } from 'vue'
 import { demo, session, perform, toast } from '../lib/api.js'
 import { addNeed, processNeed } from '../lib/academy-catalog.js'
@@ -7,6 +9,7 @@ import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import Empty from '../components/Empty.vue'
 
+const route = useRoute(), router = useRouter()
 const data = ref(demo.read()), uid = session.demoId
 const admin = session.me.roles.includes('ADMIN')
 const canGrant = admin || session.me.roles.includes('MANAGER')
@@ -14,16 +17,19 @@ const rows = computed(() => data.value.newCourseNeeds || [])
 const people = computed(() => data.value.users.filter((u) => u.active))
 const actor = (id) => data.value.users.find((u) => u.id === id)?.display_name || '—'
 const form = ref(null), chosen = ref(null), decision = ref({}), filter = ref('全部'), keyword = ref('')
-const categories = computed(() => Array.from(new Set(data.value.courses.filter((c) => c.status==='PUBLISHED').map((c)=>c.category))))
-const targets = computed(() => rows.value.filter((r) => r.id !== chosen.value?.id && ['OPEN','ASSIGN'].includes(r.status)))
+const grantSearch=ref('')
+const published = computed(()=>admin ? data.value.courses.filter(c=>c.status==='PUBLISHED' &&
+  [c.title,c.category,'XN-'+String(c.id).padStart(3,'0')].join(' ').toLowerCase().includes(grantSearch.value.toLowerCase().trim())) : [])
+const categories = computed(() => Array.from(new Set(data.value.courses.filter((c) => c.status==='PUBLISHED' && (admin || canStudy(data.value,uid,c))).map((c)=>c.category))))
+const targets = computed(() => rows.value.filter((r) => r.kind!=='ACCESS' && r.id !== chosen.value?.id && ['OPEN','ASSIGN'].includes(r.status)))
 const primary = (row) => rows.value.find((r)=>r.id===row.target) || row
 function item(n) {
   const request = primary(n)
   const course = data.value.courses.find((c) => c.id === request.course)
-  const stage = request.status === 'REJECT' ? '已驳回' : !course ? '待受理' :
+  const stage = request.status === 'GRANT' ? '已授权' : request.status === 'REJECT' ? '已驳回' : !course ? '待受理' :
     ({DRAFT:'开发中',PENDING:'内容待审',REJECTED:'修改中',PUBLISHED:'已发布',ARCHIVED:'已归档'})[course.status]
   const planCount = course ? data.value.plans.filter((p)=>p.status!=='DRAFT' && p.courseIds?.includes(course.id)).length : 0
-  return { ...n, course, stage, planCount, isMerged: !!n.target }
+  return { ...n, course: (course && (admin || course.owner_id===uid || canStudy(data.value,uid,course))) ? course : null, stage, planCount, isMerged: !!n.target }
 }
 const requests = computed(() => rows.value
   .filter((n)=>admin || n.requester === uid || data.value.courses.some((c) => c.id === n.course && c.owner_id === uid))
@@ -36,10 +42,17 @@ const visible = computed(()=>requests.value.filter((n)=>{
 }))
 const filters = ['全部','我提出的','我负责开发',...(admin?['待我处理']:[])]
 const hasChildren = computed(()=>rows.value.some((r)=>r.target===chosen.value?.id))
-const create = ()=>{form.value={title:'', category:'', goal:'', audience:'', delivery:'不限',due:''}}
+const apply = ()=>{form.value={kind:'ACCESS',title:'',category:'个人加课',goal:'',audience:'本人',delivery:'不限',due:''}}
+const create = ()=>{form.value={kind:'NEW',title:'', category:'', goal:'', audience:'', delivery:'不限',due:''}}
 function review(n) {
   chosen.value=n
-  decision.value={action:'ASSIGN',assignee:8,target:targets.value[0]?.id || '',note:''}
+  grantSearch.value=''
+  decision.value={courseId:null,action:n.kind==='ACCESS'?'GRANT':'ASSIGN',assignee:8,target:targets.value[0]?.id || '',note:''}
+}
+if (route.query.apply) apply()
+if (admin && route.query.handle) {
+  const row=requests.value.find(r=>r.id===Number(route.query.handle))
+  if (row?.status==='OPEN' && row.requester!==uid) review(row)
 }
 async function save() {
   await perform(()=>{
@@ -53,7 +66,9 @@ async function save() {
     form.value=null
     filter.value='全部'
     keyword.value=''
-    toast(isNew?'新课需求已提交组织发展部':'需求已处理，申请人可在此查看进度')
+    toast(isNew?'申请已提交组织发展部':'需求已处理，申请人可在此查看进度')
+    if (route.query.handle) router.replace('/learning-requests')
+    else if (route.query.apply) router.replace('/needs')
   })
 }
 </script>
@@ -61,16 +76,17 @@ async function save() {
   <div class="page-heading">
     <div>
       <p class="eyebrow">COURSE REQUESTS</p>
-      <h1>新课需求</h1>
+      <h1>加课申请与新课需求</h1>
       <p>提出想学的主题，跟踪从受理、开发到开课的每一步。</p>
     </div>
     <div class="btn-row">
-      <RouterLink v-if="canGrant" to="/learning-requests" class="btn white">已有课程加课</RouterLink>
+      <RouterLink v-if="canGrant" to="/learning-requests" class="btn white">{{admin?'全部申请与授权':'部门加课申请'}}</RouterLink>
+      <button class="btn outline" @click="apply">申请加课</button>
       <button class="btn yellow" @click="create"><Icon name="plus" :size="17"/>提出新课需求</button>
     </div>
   </div>
   <div class="flow panel">
-    <div v-for="(step, i) in ['提出学习需求', '组织发展部受理', '指派作者开发', '内容审核与发布', '安排培训计划']" :key="step">
+    <div v-for="(step, i) in ['提交学习需求', '组织发展部受理', '已有课直接授权', '新课开发与审核', '查看处理结果']" :key="step">
       <b>0{{ i+1 }}</b>{{ step }}
     </div>
   </div>
@@ -92,7 +108,7 @@ async function save() {
         <span class="kind">{{ n.category }}</span>
         <h2>#{{n.id}}　{{ n.title }}</h2>
       </div>
-      <span class="status" :class="n.stage==='已发布'?'published':n.stage==='已驳回'?'rejected':'pending'">{{n.isMerged?'已合并 · ':''}}{{n.stage}}</span>
+      <span class="status" :class="['已发布','已授权'].includes(n.stage)?'published':n.stage==='已驳回'?'rejected':'pending'">{{n.isMerged?'已合并 · ':''}}{{n.stage}}</span>
     </div>
     <p class="goal">{{ n.goal }}</p>
     <div class="bar">
@@ -108,20 +124,22 @@ async function save() {
           <RouterLink v-if="uid===n.course.owner_id" class="text-link" to="/creation">我的课程创作</RouterLink>
           <RouterLink v-if="admin && n.stage==='内容待审'" class="text-link" to="/reviews">查看待审内容</RouterLink>
           <RouterLink v-if="admin && n.stage==='已发布'" class="text-link" to="/manage/plans">安排培训计划</RouterLink>
-          <RouterLink v-if="n.stage==='已发布' && data.enrollments.some(e=>e.user_id===uid && e.course_id===n.course.id)" :to="'/courses/'+n.course.id" class="text-link">进入课程</RouterLink>
+          <RouterLink v-if="['已发布','已授权'].includes(n.stage) && data.enrollments.some(e=>e.user_id===uid && e.course_id===n.course.id)" :to="'/courses/'+n.course.id" class="text-link">进入课程</RouterLink>
         </div>
       </div>
     </div>
   </article>
-  <Modal v-if="form" title="提出新课需求" @close="form=null">
+  <Modal v-if="form" :title="form.kind==='ACCESS'?'申请加课':'提出新课需求'" @close="form=null">
     <form @submit.prevent="save">
       <div class="form-grid">
-        <label class="field span-2"><span>想学的主题</span><input v-model.trim="form.title" maxlength="100" required placeholder="例如，如何分析产线异常数据"/></label>
+        <label class="field span-2"><span>{{form.kind==='ACCESS'?'希望开通的课程或学习主题':'想学的主题'}}</span><input v-model.trim="form.title" maxlength="100" required placeholder="例如，如何分析产线异常数据"/></label>
+        <template v-if="form.kind!=='ACCESS'">
         <label class="field"><span>课程类别</span><input v-model.trim="form.category" list="need-categories" required maxlength="50" placeholder="可输入新类别"/>
           <datalist id="need-categories"><option v-for="cat of categories" :key="cat" :value="cat"/></datalist>
         </label>
         <label class="field"><span>目标人群</span><input v-model.trim="form.audience" maxlength="100" required placeholder="例如，运营管理部专业岗"/></label>
         <label class="field"><span>培训形式</span><select v-model="form.delivery"><option v-for="t of ['不限','线上','线下','混合']" :key="t">{{ t }}</option></select></label>
+        </template>
         <label class="field"><span>期望日期（选填）</span><input type="date" v-model="form.due"/></label>
         <label class="field span-2"><span>学习目标与应用场景</span><textarea v-model.trim="form.goal" maxlength="1000" required placeholder="描述工作中遇到的问题，以及学完后希望掌握的技能。"/></label>
       </div>
@@ -133,11 +151,20 @@ async function save() {
     <form @submit.prevent="save">
       <div class="form-grid">
         <label class="field span-2"><span>处理方式</span><select v-model="decision.action">
+          <option v-if="!hasChildren" value="GRANT">匹配已有课程并授权给申请人</option>
           <option value="ASSIGN">立项并指派开发</option>
-          <option v-if="targets.length && !hasChildren" value="MERGE">合并至同类需求</option>
+          <option v-if="chosen.kind!=='ACCESS' && targets.length && !hasChildren" value="MERGE">合并至同类需求</option>
           <option value="REJECT">驳回并说明原因</option>
         </select></label>
-        <label v-if="decision.action==='ASSIGN'" class="field span-2"><span>课程开发人</span>
+        <div class="field span-2" v-if="decision.action==='GRANT'">
+          <span>为 {{actor(chosen.requester)}} 开通一门课程</span>
+          <input v-model="grantSearch" type="search" aria-label="搜索授权课程" placeholder="按课程名称、编号或分类搜索" @input="decision.courseId=null"/>
+          <select v-model="decision.courseId" aria-label="选择授权课程" required>
+            <option :value="null" disabled>{{published.length?'请选择匹配的课程':'未找到匹配课程'}}</option>
+            <option v-for="c in published" :value="c.id" :key="c.id">{{c.title}}</option>
+          </select>
+        </div>
+        <label v-else-if="decision.action==='ASSIGN'" class="field span-2"><span>课程开发人</span>
           <select v-model="decision.assignee" required><option v-for="person of people" :key="person.id" :value="person.id">{{person.display_name}} · {{person.username}}</option></select>
           <small>将在开发人的“我的课程创作”中生成草稿。内容审核通过后，再由内训师拟定参训人员。</small>
         </label>

@@ -111,7 +111,7 @@ export function batchRequest(ctx, path, method, body) {
         if (type !== item.type) fail('文件已变更', 409)
         addMaterial(c.id, record.topic, item, false)
       }
-      for (const entry of s.enrollments.filter(e => e.course_id === c.id))
+      for (const entry of s.enrollments.filter(e => e.course_id === c.id && ctx.enrolled(e.user_id, c.id)))
         notice(entry.user_id, '课程新增选看资料', c.title + ' · ' + record.topic)
     }
     Object.assign(record, { status: body.approve ? 'APPROVED' : 'REJECTED',

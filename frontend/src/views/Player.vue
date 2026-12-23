@@ -12,6 +12,7 @@ function lessonMedia(lesson) {
   return media(lesson.video_asset_id)
 }
 import { dateText } from '../lib/rules.js'
+import HomeworkEditor from '../components/HomeworkEditor.vue'
 import CourseNotebook from '../components/CourseNotebook.vue'
 import Status from '../components/Status.vue'
 import Icon from '../components/Icon.vue'
@@ -42,7 +43,6 @@ const route = useRoute(),
   answer = ref(null),
   asking = ref(false),
   work = ref({ assignments: [], submissions: [] }),
-  submissions = ref({}),
   rating = ref(5),
   comment = ref('')
 let sid = '',
@@ -559,8 +559,7 @@ onUnmounted(() => {
                 <p class="caption">{{ row.exam.duration_minutes }} 分钟 · {{ row.exam.pass_score }} 分及格 · 截至 {{ dateText(row.exam.end_at) }}</p>
                 <div v-for="pre in row.prerequisites.filter((c) => !c.completed)" :key="pre.id" class="caption">
                   需先完成《{{ pre.title }}》
-                  <RouterLink v-if="pre.stage_lock" class="text-link" :to="'/paths?path=' + pre.locked_path_id">查看解锁条件</RouterLink>
-                  <RouterLink v-else-if="Number(pre.id) !== id" class="text-link" :to="'/courses/' + pre.id">去学习</RouterLink>
+                  <RouterLink v-if="Number(pre.id) !== id" class="text-link" :to="'/courses/' + pre.id">去学习</RouterLink>
                 </div>
                 <RouterLink class="btn small section-spacer" :to="{ path: '/exams', query: { exam: row.exam.id } }">查看考试安排 <Icon name="right" :size="15"/></RouterLink>
               </article>
@@ -652,44 +651,20 @@ onUnmounted(() => {
                 </div>
               </article>
               <Empty v-if="!detail.materials.length" title="讲师尚未添加课程资料" /></template
-            ><template v-if="tab === 'homework'"
-              ><article class="material-block" v-for="a in work.assignments" :key="a.id">
-                <h3>{{ a.title }}</h3>
-                <p class="prose">{{ a.instructions }}</p>
-                <textarea
-                  v-model="submissions[a.id]"
-                  class="full-input"
-                  :disabled="preview"
-                  placeholder="写下你的实践过程或作业内容"
-                /><button
-                  class="btn section-spacer"
-                  :disabled="preview || ui.busy > 0 || !submissions[a.id]?.trim()"
-                  @click="
-                    perform(async () => {
-                      await api('/assignments/' + a.id + '/submissions', 'POST', {
-                        content: submissions[a.id] || '',
-                        assetId: null,
-                      })
-                      work = await api('/courses/' + id + '/coursework')
-                    }, '作业已提交')
-                  "
-                >
-                  提交作业
-                </button>
-                <p
-                  class="caption section-spacer"
-                  v-for="s in work.submissions.filter((s) => s.assignment_id === a.id)"
-                  :key="s.id"
-                >
-                  已提交：{{ s.content }} ·
-                  {{ s.score == null ? '待讲师评价' : s.score + '分 · ' + s.feedback }}
-                </p>
-              </article>
+            ><div v-show="tab === 'homework'">
+              <HomeworkEditor
+                v-for="task in work.assignments"
+                :key="task.id"
+                :task="task"
+                :preview="preview"
+                :submission="work.submissions.find(s => s.assignment_id === task.id && s.user_id === session.me.user.id)"
+                @saved="perform(async () => { work = await api('/courses/' + id + '/coursework') })"
+              />
               <Empty
                 v-if="!work.assignments.length"
                 title="本课程暂无作业"
                 text="你可以先复习讲义，再参加关联考试。"
-            /></template>
+            /></div>
             <form
               v-if="tab === 'feedback'"
               @submit.prevent="

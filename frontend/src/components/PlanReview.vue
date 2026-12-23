@@ -1,4 +1,5 @@
 <script setup>
+import ParticipantPicker from './ParticipantPicker.vue'
 import { ref, computed } from 'vue'
 import { session, demo, perform, ui } from '../lib/api.js'
 import { submitPlan, reviewPlan } from '../lib/demo-plan-review.js'
@@ -12,13 +13,12 @@ const source = ref(demo.read()), draft = ref(), selected = ref(), reason = ref('
 const requests = computed(() => (source.value.planReviews || []).filter(r => props.admin || r.ownerId === uid))
 function refresh() { source.value = demo.read() }
 defineExpose({ open, refresh, requestCount: computed(() => requests.value.length) })
-const courseSearch = ref(''), personSearch = ref(''), dep = ref(''), job = ref(''), stage = ref(0)
+const courseSearch = ref(''), dep = ref(null), job = ref(null), stage = ref(0)
 const courses = computed(() => source.value.courses.filter(c => c.status === 'PUBLISHED' && c.owner_id === uid))
 const visibleCourses = computed(() => courses.value.filter(c =>
   [c.title,c.category,'XN-'+String(c.id).padStart(3,'0')].join(' ').toLowerCase().includes(courseSearch.value.trim().toLowerCase())))
 const learners = computed(() => source.value.users.filter(u => u.active && u.id !== uid &&
-  !u.roles.includes('ADMIN') && u.department_id === dep.value && u.position_id === job.value &&
-  [u.display_name,u.employee_no,u.username].join(' ').includes(personSearch.value.trim())))
+  !u.roles.includes('ADMIN') && u.department_id != null && u.position_id != null))
 const exams = computed(() => source.value.exams.filter(e => e.owner_id === uid &&
   e.courseIds.every(id => draft.value.courseIds.includes(id))))
 const name = (id) => source.value.users.find(u => u.id === id)?.display_name || '员工 #'+id
@@ -34,7 +34,8 @@ function open(old) {
     draft.value[key] = new Date(Date.parse(old[key])+28800000).toISOString().slice(0,16)
   for (const key of ['id','reviewerId','status','reason','reviewedAt','createdAt']) delete draft.value[key]
   stage.value = 0
-  dep.value = job.value = courseSearch.value = personSearch.value = ''
+  dep.value = job.value = null
+  courseSearch.value = ''
 }
 function submit() {
   if (stage.value < 2) {
@@ -100,13 +101,13 @@ function decide(approve) {
     <div class="field span-2" v-if="exams.length"><span>可关联的考试</span><div class="check-list"><label v-for="e in exams" :key="e.id"><input type="checkbox" v-model="draft.examIds" :value="e.id"/>{{e.title}}</label></div></div>
   </div>
   <div v-if="stage===1" class="form-grid">
-    <label class="field"><span>部门</span><select v-model="dep"><option value="">选择部门</option><option v-for="d in source.departments" :key="d.id" :value="d.id">{{d.name}}</option></select></label>
-    <label class="field"><span>岗位</span><select v-model="job"><option value="">选择岗位</option><option v-for="j in source.positions" :key="j.id" :value="j.id">{{j.name}}</option></select></label>
-    <div class="field span-2"><input v-model="personSearch" placeholder="搜索姓名或工号" aria-label="搜索参训员工"/>
-      <div class="check-list"><label v-for="u in learners" :key="u.id"><input type="checkbox" v-model="draft.userIds" :value="u.id"/>{{u.display_name}}</label>
-      <small v-if="!learners.length">{{dep&&job?'该范围内没有符合条件的员工':'选择部门和岗位后勾选人员，可分组追加。'}}</small></div>
+    <label class="field"><span>部门</span><select v-model="dep"><option :value="null">全部部门</option><option v-for="d in source.departments" :key="d.id" :value="d.id">{{d.name}}</option></select></label>
+    <label class="field"><span>岗位</span><select v-model="job"><option :value="null">全部岗位</option><option v-for="j in source.positions" :key="j.id" :value="j.id">{{j.name}}</option></select></label>
+    <div class="field span-2">
+      <span>拟参训人 · 可跨部门和岗位追加</span>
+      <ParticipantPicker v-model="draft.userIds" :users="learners" :departments="source.departments"
+        :department-id="dep" :position-id="job" label="参训员工" initial-open />
     </div>
-    <div class="field span-2"><span>拟参训人 · {{draft.userIds.length}} 人</span><div class="btn-row"><button type="button" class="text-link" v-for="(id,i) in draft.userIds" :key="id" @click="draft.userIds.splice(i,1)">{{name(id)}} ×</button></div></div>
   </div>
   <div v-if="stage===2" class="form-grid">
     <div class="notice span-2"><div>{{draft.title}} · {{draft.mode}} · {{name(uid)}} 负责<br/>{{draft.startAt.replace('T',' ')}} 至 {{draft.dueAt.replace('T',' ')}}<br/>{{draft.courseIds.map(title).join('、')}}<br/>{{draft.userIds.map(name).join('、')}} · 共 {{draft.courseIds.length*draft.userIds.length}} 项课程任务<br/>关联考试 {{draft.examIds.length}} 场 {{draft.mode==='线上'?'':' · 线下地点 '+draft.location}}</div></div>

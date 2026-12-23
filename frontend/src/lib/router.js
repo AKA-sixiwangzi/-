@@ -1,4 +1,4 @@
-import { stageAccess } from './stage-access.js'
+import { canStudy } from './course-access.js'
 import { createRouter, createWebHashHistory } from 'vue-router'
 import { session, loadMe, toast, demo } from './api.js'
 import Home from '../views/Home.vue'
@@ -97,12 +97,16 @@ router.beforeEach(async (to) => {
   if (session.mode === 'demo' && /^\/(courses|intro)\//.test(to.path)) {
     const state = demo.read()
     const courseId = Number(to.params.id)
-    const lock = stageAccess(state, session.demoId).courseLocks.get(courseId)
-    const preview = to.query.preview === '1' && (session.me.roles.includes('ADMIN') ||
-      state.courses.some(c => c.id === courseId && c.owner_id === session.demoId))
-    if (lock && !preview) {
-      toast(lock.stage_lock, 'error')
-      return { path: '/paths', query: { path: lock.locked_path_id }, replace: true }
+    const c = state.courses.find(c => c.id === courseId)
+    const preview = c && (session.me.roles.includes('ADMIN') || c.owner_id === session.demoId)
+    if (!c || (!preview && !canStudy(state, session.demoId, c))) {
+      toast('课程未开放或没有学习权限', 'error')
+      return { path: '/courses', replace: true }
+    }
+    if (to.path.startsWith('/courses/') && c.status === 'PUBLISHED' && c.elective &&
+        !(preview && to.query.preview === '1') &&
+        !state.enrollments.some(e => e.user_id === session.demoId && e.course_id === c.id)) {
+      demo.dispatch('/courses/' + c.id + '/join', {method:'POST', userId:session.demoId})
     }
   }
   if (to.meta.roles && !to.meta.roles.some((r) => session.me.roles.includes(r))) {

@@ -11,7 +11,7 @@ const members=computed(()=>props.detail.members.map(member=>{
     const person=item.learners.find(l=>l.id===member.id)
     if(!person) continue
     if(props.detail.plan.mode!=='线下')tasks.push({name:item.course.title,kind:'课程',text:person.completed?'已完成':'待学习',done:!!person.completed})
-    for(const a of person.assignment_results||[])tasks.push({name:a.title,kind:'作业',text:a.status==='SUBMITTED'?'待评阅':a.score!=null?a.score+' 分':'未提交',optional:true})
+    for(const a of person.assignment_results||[])tasks.push({name:a.title,kind:'作业',course:item.course.id,owner:item.course.owner_id,text:a.status==='SUBMITTED'?'待评阅':a.score!=null?a.score+' 分':'未提交',optional:true})
   }
   for(const exam of props.detail.plan_exams||[]){
     const result=exam.results.find(t=>t.user_id===member.id)
@@ -46,10 +46,12 @@ const rate=(n,d)=>d?Number((100*n/d).toFixed(2))+'%':'—'
       <b>{{expanded===m.id?'收起':'任务明细'}} {{expanded===m.id?'−':'+'}}</b>
     </button>
     <div v-if="expanded===m.id" class="task-list">
-      <p v-for="(t,i) in m.tasks" :key="i"><span>{{t.kind}} · {{t.name}} {{t.optional?'（不计入达成）':''}}</span><strong>{{t.text}}</strong></p>
+      <p v-for="(t,i) in m.tasks" :key="i"><span>{{t.kind}} · {{t.name}} {{t.optional?'（不计入达成）':''}}</span><strong>{{t.text}}</strong>
+        <RouterLink v-if="t.kind==='作业' && (session.me.roles.includes('ADMIN') || t.owner===session.me.user.id)"
+          :to="{path:'/teaching',query:{course:t.course,learner:m.id,plan:detail.plan.id}}" class="text-link">查看学员与作业</RouterLink>
+      </p>
       <div class="btn-row" v-if="session.me.roles.some(r=>['INSTRUCTOR','ADMIN'].includes(r))">
-        <RouterLink v-if="m.grading" class="text-link" to="/assessment">考试阅卷</RouterLink>
-        <RouterLink v-if="m.tasks.some(t=>t.kind==='作业')" class="text-link" to="/teaching">作业评价</RouterLink>
+        <RouterLink v-if="m.tasks.some(t=>t.kind==='考试'&&t.text==='待评阅')" class="text-link" to="/assessment">考试阅卷</RouterLink>
         <RouterLink v-if="m.tasks.some(t=>t.kind==='线下')" class="text-link" to="/offline-training">线下登记</RouterLink>
       </div>
     </div>
