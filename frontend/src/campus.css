@@ -8,7 +8,7 @@
 .academy-name small {display:block;font:bold 8px/1.5 Arial;color:#003f98;letter-spacing:1.75px;margin-top:3px}
 .campus-nav {gap:clamp(18px,1.8vw,35px);white-space:nowrap;font-size:15px;font-weight:500;align-self:stretch}
 .campus-nav a {align-self:stretch;display:flex;align-items:center;position:relative}
-.campus-nav a.isHere,.campus-nav a:hover,.all-apps a:hover,.class-tile h3:hover,.quick-sectors a:hover {color:var(--blue);font-weight:700}
+.campus-nav a.isHere,.campus-nav a:hover,.class-tile h3:hover,.quick-sectors a:hover {color:var(--blue);font-weight:700}
 .campus-nav a.isHere:after {position:absolute;bottom:0;content:'';height:4px;background:var(--yellow);border-radius:3px;left:0;right:0}
 .campus-profile {margin-left:auto;gap:16px;white-space:nowrap;min-width:0}
 .campus-person {gap:7px;position:relative;font-weight:600;font-size:13px;min-width:0}
@@ -21,14 +21,6 @@
 .campus-search input {width:100%;padding-right:0}
 .campus-search button {color:#486080;display:flex;padding-left:6px}
 .campus-footer {justify-content:space-between;border-top:1px solid #dbe5f0;padding:18px 0 24px;color:#698098;font-size:12px;gap:10px;flex-wrap:wrap}
-.all-apps {border:none;border-radius:16px;width:min(94%,960px);max-height:88vh;padding:0;color:#183859}
-.all-apps::backdrop {background:#00274c70}
-.all-apps>div {padding:24px 30px}
-.all-apps h2{font-size:20px}
-.all-apps h3 {margin:0 0 10px;color:var(--blue)}
-.all-apps a {display:flex;align-items:center;gap:9px;padding:9px 0;font-size:14px}
-.all-apps p {margin-top:24px;color:#62758d;font-size:12px}
-.app-columns {display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
 .campus-lead {display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:20px}
 .campus-hero {position:relative;min-height:304px;overflow:hidden;border-radius:15px;background:#003f98;color:white;display:flex;align-items:center}
 .campus-hero>svg,.campus-hero>.lesson-cover {position:absolute;right:0;top:0;height:100%;width:80%;object-fit:cover}
@@ -140,7 +132,6 @@
  .my-numbers {padding:0;border:0}.my-numbers b{font-size:18px}.my-numbers a{font-size:11px}
  .learning-card>.btn,.learning-card>p{grid-column:1/-1}
  .class-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.campus-search{display:none}
- .app-columns{grid-template-columns:1fr 1fr}.all-apps>div{padding:18px}.app-columns a{font-size:13px}
  .study-heading{flex-wrap:wrap}.class-info{padding:12px}
 }
 @media(max-width:550px){

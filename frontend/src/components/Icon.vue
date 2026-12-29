@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import {
   LayoutDashboard,
+  LayoutGrid,
   BookOpen,
   Route,
   CalendarDays,
@@ -51,6 +52,7 @@ import {
 const p = defineProps({ name: String, size: { type: Number, default: 20 } })
 const map = {
   home: LayoutDashboard,
+  grid: LayoutGrid,
   book: BookOpen,
   route: Route,
   calendar: CalendarDays,
