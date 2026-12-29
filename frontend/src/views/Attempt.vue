@@ -3,6 +3,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, onBeforeRouteLeave } from 'vue-router'
 import { api, perform, toast, ui, session } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
+import { blurLimitSeconds, screenLimit, switchCount } from '../lib/exam-report.js'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import LoadState from '../components/LoadState.vue'
@@ -10,6 +11,8 @@ import Status from '../components/Status.vue'
 import AttemptReview from '../components/AttemptReview.vue'
 const route = useRoute(),
   id = route.params.id,
+  demo = session.mode === 'demo',
+  rule = demo ? '第 ' + screenLimit + ' 次有效离屏将自动交卷，并通知管理员。' : '第 3 次有效离屏将提醒管理员核实。',
   data = ref(null),
   answers = ref({}),
   saveStatus = ref('答案修改后自动保存'),
@@ -26,7 +29,7 @@ let timer,
   failed = new Set()
 const { loading, error, reload } = useLoad(async () => {
   data.value = await api('/attempts/' + id)
-  interruptions.value = (data.value.attempt.events || []).filter((e) => e.type === 'BLUR').length
+  interruptions.value = switchCount(data.value.attempt)
   away.value = (focusMode.value && !document.fullscreenElement) || data.value.attempt.events?.at(-1)?.type === 'BLUR'
   if (document.hidden) leaveExam()
   data.value.answers.forEach((a) => {
@@ -83,17 +86,25 @@ async function tick() {
 const covered = computed(() => active.value && (away.value || softBlur.value))
 async function report(event) {
   try {
-    await api('/attempts/' + id + '/events', 'POST', { event })
+    // Flush edits queued by the final keystroke before the third event is settled.
+    if (demo) await saving
+    const result = await api('/attempts/' + id + '/events', 'POST', { event })
+    if (demo) {
+      interruptions.value = result.interruptions
+      if (result.submitted) data.value = result.submitted
+    }
+    eventWarning.value = ''
   } catch {
     eventWarning.value = '离屏事件未能同步，请检查网络并告知监考人。'
   }
 }
 function leaveExam() {
   if (!active.value || away.value) return
+  clearBlur()
   away.value = true
   confirm.value = false
   interruptions.value++
-  void report('BLUR')
+  return report('BLUR')
 }
 function visibility() {
   if (document.hidden) leaveExam()
@@ -101,13 +112,24 @@ function visibility() {
 function screenChange() {
   if (focusMode.value && !document.fullscreenElement) leaveExam()
 }
-// A browser prompt or the input method can blur the window. Mask the questions
-// without counting it until the document hides or the full-screen session ends.
+// Switching windows can leave this document visible. Count sustained loss of
+// focus once, including when the browser throttles background timers.
+let blurStarted = null, blurTimer
+function clearBlur() {
+  clearTimeout(blurTimer)
+  blurStarted = null
+  softBlur.value = false
+}
 function windowBlur() {
+  if (!active.value || away.value || softBlur.value) return
   softBlur.value = true
+  if (!demo) return
+  blurStarted = performance.now()
+  blurTimer = setTimeout(leaveExam, blurLimitSeconds * 1000)
 }
 function windowFocus() {
-  softBlur.value = false
+  if (blurStarted != null && performance.now() - blurStarted >= blurLimitSeconds * 1000) leaveExam()
+  clearBlur()
 }
 async function resume() {
   if (focusMode.value && !document.fullscreenElement) {
@@ -120,7 +142,7 @@ async function resume() {
   }
   if (document.hidden || !active.value) return
   away.value = false
-  softBlur.value = false
+  clearBlur()
   needFallback.value = false
   void report('FOCUS')
 }
@@ -136,6 +158,7 @@ watch(active, (value) => {
     timer = setInterval(tick, 1000)
   } else {
     clearInterval(timer)
+    clearBlur()
     confirm.value = false
     exitExamScreen()
     if (session.mode === 'demo') window.scrollTo(0, 0)
@@ -150,27 +173,37 @@ onMounted(() => {
 onUnmounted(() => {
   if (ui.activeAttemptId === id) ui.activeAttemptId = null
   clearInterval(timer)
+  clearBlur()
   document.removeEventListener('visibilitychange', visibility)
   document.removeEventListener('fullscreenchange', screenChange)
   window.removeEventListener('blur', windowBlur)
   window.removeEventListener('focus', windowFocus)
   exitExamScreen()
 })
-onBeforeRouteLeave(
-  () => !active.value || window.confirm('考试计时不会停止。确定离开吗？未成功保存的答案可能丢失。'),
-)
+onBeforeRouteLeave(async () => {
+  if (!active.value) return true
+  const message = demo ? '离开答题页将记录一次离屏，计时继续。' + rule : '考试计时不会停止。未成功保存的答案可能丢失。'
+  if (!window.confirm(message + '确定离开吗？')) return false
+  if (demo) await leaveExam()
+  return true
+})
 </script>
 <template>
   <div v-if="active && focusMode" class="exam-focus" />
   <LoadState :loading="loading" :error="error" @retry="reload"
     >
-    <AttemptReview v-if="session.mode === 'demo' && data && !active" :data="data" />
+    <template v-if="demo && data && !active">
+      <p v-if="data.attempt.submit_reason === 'SCREEN_LIMIT'" class="notice gold section-spacer" role="alert">
+        本次作答累计 {{ screenLimit }} 次有效离屏，系统已自动交卷并通知管理员。已保存的答案按正常规则评分。
+      </p>
+      <AttemptReview :data="data" />
+    </template>
     <template v-else-if="data"
       ><div class="page-heading">
         <div>
           <p class="eyebrow">FOCUS & DO YOUR BEST</p>
           <h1>{{ data.exam.title }}</h1>
-          <p>请独立作答。切换页面会记录风险事件，课程助手暂时停用。</p>
+          <p>请独立作答，课程助手暂时停用。{{ rule }}</p>
         </div>
         <Status :value="data.attempt.status" />
       </div>
@@ -213,15 +246,15 @@ onBeforeRouteLeave(
         </div>
       </div>
       <p v-if="active && eventWarning" class="notice error">{{ eventWarning }}</p>
-      <p v-if="active && interruptions && !covered" class="notice gold">本次作答已记录 {{ interruptions }} 次离屏。第 3 次提醒管理员核实。</p>
+      <p v-if="active && interruptions && !covered" class="notice gold">本次作答已记录 {{ interruptions }} 次离屏。{{ rule }}</p>
       <Teleport to="body">
         <div v-if="covered" class="exam-shield" role="alertdialog" aria-modal="true" aria-label="试题已遮挡">
           <section class="panel">
             <Icon name="shield" :size="38" />
             <h2>试题已遮挡</h2>
             <p>计时继续，剩余 {{ clock }}</p>
-            <p v-if="away">本次作答记录 {{ interruptions }} 次离屏。{{ interruptions >= 3 ? '请配合监考人员复核。' : '第 3 次将提醒管理员核实。' }}</p>
-            <p v-else>请回到考试窗口继续作答。短暂失焦不计次。</p>
+            <p v-if="away">本次作答记录 {{ interruptions }} 次离屏。{{ demo && interruptions >= screenLimit ? '正在自动交卷…' : rule }}</p>
+            <p v-else>请回到考试窗口继续作答。短暂失焦不计次。{{ demo ? '连续失焦满 ' + blurLimitSeconds + ' 秒将计为一次离屏。' : '' }}</p>
             <p v-if="eventWarning">{{ eventWarning }}</p>
             <button v-if="away" class="btn" @click="resume">{{ focusMode ? '恢复全屏并继续' : '返回试卷' }}</button>
             <button v-else class="btn" @click="windowFocus">继续答题</button>

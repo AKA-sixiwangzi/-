@@ -71,6 +71,6 @@ export const dateText = (v) =>
         hour: '2-digit',
         minute: '2-digit',
         hour12: false,
-      }).format(new Date(/(?:Z|[+-]\d\d:\d\d)$/.test(String(v)) ? v : String(v) + 'Z'))
+      }).format(new Date(typeof v === 'number' || /(?:Z|[+-]\d\d:\d\d)$/.test(String(v)) ? v : String(v) + 'Z'))
     : '—'
 export const minutes = (v) => Math.round((Number(v) || 0) / 60)

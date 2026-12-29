@@ -105,7 +105,7 @@ function eligibleLessons(state, now, viewerId = null) {
   const lessons = new Map()
   for (const row of state.enrollments) {
     const c = courses.get(row.course_id)
-    if (!row.completed || !c) continue
+    if (!c || (c.status !== 'PUBLISHED' && !(c.status === 'ARCHIVED' && row.completed))) continue
     if (viewerId != null && (row.user_id !== viewerId || lostPublicAccess(row, c))) continue
     const attended = meetings.get([row.user_id, c.id].join('/')) || []
     const existing = [row.user_id, c.id, c.instructor_id ?? c.owner_id, 'course'].join('/')
@@ -116,7 +116,7 @@ function eligibleLessons(state, now, viewerId = null) {
       if (!teacher || teacher.id === row.user_id) continue
       const key = [row.user_id, c.id, teacher.id, event?.id || 'course'].join('/')
       lessons.set(key, {
-        key, user: row.user_id, course: c.title, instructor: teacher.id, teacher: teacher.display_name,
+        key, user: row.user_id, courseId: c.id, course: c.title, instructor: teacher.id, teacher: teacher.display_name,
         session: event?.title, evaluation: evaluations.get(key),
       })
     }
@@ -131,7 +131,7 @@ export function myLessons(state, viewerId, now = Date.now()) {
 
 export function rateLesson(state, viewerId, key, scores, now = Date.now()) {
   const entry = myLessons(state, viewerId, now).find((l) => l.key === key)
-  if (!entry) throw new Error('只能评价自己已完成课程的授课人')
+  if (!entry) throw new Error('只能评价自己已参加课程的授课人')
   if (entry.evaluation) throw new Error('本次授课已评价')
   if (!Array.isArray(scores) || scores.length !== 3 ||
     !scores.every((s) => Number.isInteger(s) && s >= 1 && s <= 5))

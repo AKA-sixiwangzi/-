@@ -1,4 +1,6 @@
 <script setup>
+import LearningExport from '../components/LearningExport.vue'
+import { completionText } from '../lib/learning-records.js'
 import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, session, perform } from '../lib/api.js'
@@ -46,6 +48,15 @@ const { loading, error, reload } = useLoad(
         api('/me/offline-training'),
       ])),
 )
+const query = ref(''), status = ref('all')
+const visibleCourses = computed(() => data.value.courses
+  .filter(c => c.title.toLowerCase().includes(query.value.trim().toLowerCase()) &&
+    (status.value === 'all' || !!c.completed === (status.value === 'done')))
+  .map(c => ({
+    ...c, course_id: c.course_id ?? c.id, display_name: session.me.user.display_name,
+    employee_no: session.me.user.employee_no, username: session.me.user.username,
+    department_id: session.me.user.department_id,
+  })))
 const attempts = computed(() =>
   exams.value.flatMap((e) => e.attempts.map((a) => ({ ...a, title: e.exam.title }))),
 )
@@ -114,23 +125,35 @@ const attempts = computed(() =>
       </button>
     </div>
     <template v-if="tab === 'courses'"
-      ><div v-if="data.courses.length" class="table-wrap">
+      ><header class="section-title record-tools">
+        <div><h2>学习记录</h2><p>共 {{visibleCourses.length}} 条 · 北京时间 · 导出当前筛选结果</p></div>
+        <div class="btn-row">
+          <input type="search" aria-label="搜索学习记录" v-model="query" placeholder="搜索课程名称"/>
+          <select v-model="status" aria-label="筛选学习状态">
+            <option value="all">全部状态</option><option value="done">已完成</option><option value="pending">待完成</option>
+          </select>
+          <LearningExport :records="visibleCourses" label="个人" />
+        </div>
+      </header>
+      <div v-if="visibleCourses.length" class="table-wrap">
         <table>
           <thead>
             <tr>
               <th>课程名称</th>
               <th>完成状态</th>
-              <th>完成时间</th>
+              <th v-if="session.mode==='demo'">有效时长（秒）</th>
+              <th>学习完成时间</th>
               <th>操作</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="c in data.courses" :key="c.id">
+            <tr v-for="c in visibleCourses" :key="c.id">
               <td>
                 <strong>{{ c.title }}</strong>
               </td>
               <td><Status :value="c.completed ? 'COMPLETED' : '待完成'" /></td>
-              <td>{{ dateText(c.completed_at) }}</td>
+              <td v-if="session.mode==='demo'">{{ Number(c.effective_seconds ?? 0).toFixed(1) }}</td>
+              <td>{{ completionText(c) }}</td>
               <td>
                 <span v-if="c.status==='ARCHIVED'">历史结果 · 已归档</span>
                 <RouterLink v-else :to="'/courses/' + c.id" class="text-link">{{
@@ -141,6 +164,9 @@ const attempts = computed(() =>
           </tbody>
         </table>
       </div>
+      <Empty v-else-if="data.courses.length" title="没有匹配的学习记录" text="试试其他课程名称或完成状态。">
+        <button class="btn white" @click="query='';status='all'">清空筛选</button>
+      </Empty>
       <Empty v-else title="你的学习记录，从这里开始" /></template
     ><template v-if="tab === 'exams'"
       ><div v-if="attempts.length" class="table-wrap" :class="{ 'attempt-history': session.mode === 'demo' }">
@@ -329,6 +355,13 @@ const attempts = computed(() =>
   >
 </template>
 <style scoped>
+.record-tools {flex-wrap:wrap}
+.record-tools input,.record-tools select {max-width:100%;font-size:13px}
+.record-tools p {font-size:12px}
+@media(max-width:580px) {
+  .record-tools .btn-row {width:100%}
+  .record-tools input {width:100%}
+}
 .attempt-history .text-link {
   color: var(--blue);
   font-size: 13px;

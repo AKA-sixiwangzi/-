@@ -1,4 +1,6 @@
 <script setup>
+import { useRoute, useRouter } from 'vue-router'
+import ExamReport from '../components/ExamReport.vue'
 import { ref, computed, watch } from 'vue'
 import { api, download, session, perform, ui } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
@@ -11,6 +13,11 @@ import Modal from '../components/Modal.vue'
 import Status from '../components/Status.vue'
 import Empty from '../components/Empty.vue'
 import LoadState from '../components/LoadState.vue'
+const route = useRoute(), router = useRouter()
+const review = session.mode === 'demo'
+const reportId = review ? Number(route.query.exam) : null
+const initialTab = ['questions','papers','exams','grading'].includes(route.query.tab) ? route.query.tab : 'questions'
+let pendingGrade = review ? route.query.grade : null
 const courses = ref([]),
   courseId = ref(null),
   questions = ref([]),
@@ -20,7 +27,7 @@ const courses = ref([]),
   paperQuery = ref(''),
   activePaper = ref(null),
   scheduling = ref(false),
-  tab = ref('questions'),
+  tab = ref(pendingGrade ? 'grading' : initialTab),
   selectedIds = ref([]),
   dialog = ref(''),
   form = ref({}),
@@ -30,6 +37,7 @@ const courses = ref([]),
   gradingScores = ref({}),
   gradingFeedback = ref({})
 const { loading, error, reload } = useLoad(async () => {
+  if (reportId) return
   courses.value = await api(session.me?.roles.includes('ADMIN') ? '/courses' : '/teaching/courses')
   courses.value = courses.value.filter((c) => c.status === 'PUBLISHED')
   if (!courseId.value && courses.value.length) courseId.value = courses.value[0].id
@@ -39,7 +47,16 @@ const { loading, error, reload } = useLoad(async () => {
     api('/teaching/grading'),
   ])
   if (courseId.value) await loadCourse()
+  if (pendingGrade) {
+    const row = grading.value.find(a => a.id === pendingGrade)
+    pendingGrade = null
+    if (row) await openGrading(row)
+  }
 })
+function closeGrading() {
+  gradingDetail.value = null
+  if (route.query.fromExam) router.replace({path:'/assessment',query:{exam:route.query.fromExam}})
+}
 async function loadCourse() {
   questions.value = await api('/courses/' + courseId.value + '/questions')
   selectedIds.value = []
@@ -200,6 +217,8 @@ const parsedQuestions = computed(() =>
 )
 </script>
 <template>
+  <ExamReport v-if="reportId" :exam-id="reportId" />
+  <template v-else>
   <div class="page-heading">
     <div>
       <p class="eyebrow">TEACH · ASSESS · IMPROVE</p>
@@ -400,6 +419,7 @@ const parsedQuestions = computed(() =>
               <th>时长 / 及格线</th>
               <th>开放时间</th>
               <th>重考规则</th>
+              <th v-if="review">考试统计</th>
             </tr>
           </thead>
           <tbody>
@@ -415,6 +435,7 @@ const parsedQuestions = computed(() =>
               <td>{{ e.duration_minutes }} 分钟 / {{ e.pass_score }} 分</td>
               <td>{{ dateText(e.start_at) }} — {{ dateText(e.end_at) }}</td>
               <td>{{ session.mode === 'demo' ? '开放期内可重考至通过' : '最多 ' + e.max_attempts + ' 次' }}</td>
+              <td v-if="review"><RouterLink class="btn small outline" :to="'/assessment?exam='+e.id">作答情况</RouterLink></td>
             </tr>
           </tbody>
         </table>
@@ -537,7 +558,7 @@ const parsedQuestions = computed(() =>
         </button>
       </footer>
     </form></Modal
-  ><Modal v-if="gradingDetail" title="人工阅卷" wide @close="gradingDetail = null"
+  ><Modal v-if="gradingDetail" title="人工阅卷" wide @close="closeGrading"
     ><p class="notice">
       {{
         gradingDetail.attempt.status === 'GRADED'
@@ -597,6 +618,7 @@ const parsedQuestions = computed(() =>
       </template>
     </article></Modal
   >
+  </template>
 </template>
 <style scoped>
 .paper-tools, .workspace-banner { flex-wrap:wrap }

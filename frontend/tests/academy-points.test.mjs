@@ -44,10 +44,10 @@ test('leaderboards mask other learners, retain ties, and respect manager scopes'
 
 test('only the attending learner rates the instructor, independently of course ratings', () => {
   const s = seed()
-  const key = myLessons(s, 7)[0].key
+  const key = myLessons(s, 7).find(l => l.courseId === 2).key
   assert.throws(() => rateLesson(s, 9, key, [5, 4, 3]))
   assert.throws(() => rateLesson(s, 7, key, [5, 4, 0]))
-  assert.throws(() => rateLesson(s, 7, '7/1/8/course', [5, 4, 5]))
+  assert.throws(() => rateLesson(s, 7, '7/7/8/course', [5, 4, 5]))
   rateLesson(s, 7, key, [5, 4, 3])
   assert.throws(() => rateLesson(s, 7, key, [5, 5, 5]))
   assert.equal(s.feedback.length, 0)
@@ -59,7 +59,7 @@ test('only the attending learner rates the instructor, independently of course r
   s.offlineSessions[0].instructor_id = 9
   s.offlineSessions[0].course_id = 2
   s.offlineAttendance[0].status = 'PRESENT'
-  assert.equal(myLessons(s, 7).length, 2)
+  assert.equal(myLessons(s, 7).filter(l => l.courseId === 2).length, 2)
   const other = myLessons(s, 7).find((l) => l.instructor === 9)
   rateLesson(s, 7, other.key, [5, 5, 5])
   assert.equal(instructorSummary(s, 9)[0].score, 100)

@@ -1,5 +1,6 @@
 <script setup>
 import { useRoute, useRouter } from 'vue-router'
+import { categories as categoryNames } from '../lib/categories.js'
 import { canStudy } from '../lib/course-access.js'
 import { computed, ref } from 'vue'
 import { demo, session, perform, toast } from '../lib/api.js'
@@ -20,7 +21,7 @@ const form = ref(null), chosen = ref(null), decision = ref({}), filter = ref('å…
 const grantSearch=ref('')
 const published = computed(()=>admin ? data.value.courses.filter(c=>c.status==='PUBLISHED' &&
   [c.title,c.category,'XN-'+String(c.id).padStart(3,'0')].join(' ').toLowerCase().includes(grantSearch.value.toLowerCase().trim())) : [])
-const categories = computed(() => Array.from(new Set(data.value.courses.filter((c) => c.status==='PUBLISHED' && (admin || canStudy(data.value,uid,c))).map((c)=>c.category))))
+const categories = computed(() => categoryNames(data.value))
 const targets = computed(() => rows.value.filter((r) => r.kind!=='ACCESS' && r.id !== chosen.value?.id && ['OPEN','ASSIGN'].includes(r.status)))
 const primary = (row) => rows.value.find((r)=>r.id===row.target) || row
 function item(n) {
@@ -49,6 +50,8 @@ function review(n) {
   grantSearch.value=''
   decision.value={courseId:null,action:n.kind==='ACCESS'?'GRANT':'ASSIGN',assignee:8,target:targets.value[0]?.id || '',note:''}
 }
+const target = requests.value.find(r => r.id === Number(route.query.request || route.query.handle))
+if (target) keyword.value = target.title
 if (route.query.apply) apply()
 if (admin && route.query.handle) {
   const row=requests.value.find(r=>r.id===Number(route.query.handle))

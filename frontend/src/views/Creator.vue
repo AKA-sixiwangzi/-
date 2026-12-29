@@ -1,4 +1,7 @@
 <script setup>
+import { useRoute } from 'vue-router'
+import { demo } from '../lib/api.js'
+import { categories, defaultCategories } from '../lib/categories.js'
 import { ref, computed } from 'vue'
 import { api, upload, perform, ui, loadMe, session } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
@@ -8,6 +11,9 @@ import Icon from '../components/Icon.vue'
 import Status from '../components/Status.vue'
 import Empty from '../components/Empty.vue'
 import LoadState from '../components/LoadState.vue'
+const route = useRoute()
+const categoryList = computed(() => [...new Set([...(session.mode==='demo' ? categories(demo.read()) : defaultCategories), form.value.category].filter(Boolean))])
+let linked = false
 const rows = ref([]),
   dialog = ref(false),
   supplement = ref(null),
@@ -66,6 +72,11 @@ const { loading, error, reload } = useLoad(async () => {
   rows.value = await api('/teaching/courses')
   if (session.mode === 'demo') supplements.value = await api('/teaching/supplements')
   await loadMe()
+  if (!linked && route.query.edit) {
+    linked = true
+    const target = rows.value.find(c => c.id === Number(route.query.edit) && ['DRAFT','REJECTED'].includes(c.status))
+    if (target) await open(target)
+  }
 })
 async function open(c) {
   selected.value = c || null
@@ -321,10 +332,7 @@ async function submit(c) {
         ><label class="field span-2"
           ><span>课程分类</span
           ><select v-model="form.category">
-            <option>经验分享</option>
-            <option>安全生产</option>
-            <option>数字化技能</option>
-            <option>通用能力</option>
+            <option v-for="label in categoryList" :key="label">{{label}}</option>
           </select></label
         ><label class="field span-2"
           ><span>课程介绍</span

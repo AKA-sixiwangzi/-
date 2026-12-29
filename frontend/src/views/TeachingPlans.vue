@@ -18,32 +18,36 @@ const rows = ref([])
 const detail = ref(null)
 const learnerId = ref(null)
 const applications = ref(null)
+const manager = session.mode === 'demo' && session.me.roles.includes('MANAGER') && !session.me.roles.includes('ADMIN')
+const department = manager && (!session.me.roles.includes('INSTRUCTOR') || route.query.scope === 'department')
+const listQuery = department ? { scope: 'department' } : {}
 const canApply = computed(() => session.mode === 'demo'
-  && session.me.roles.includes('INSTRUCTOR') && !session.me.roles.includes('ADMIN'))
+  && (manager || session.me.roles.includes('INSTRUCTOR')) && !session.me.roles.includes('ADMIN'))
 const isDetail = computed(() => 'plan' in route.query)
 const selectedPlan = computed(() => rows.value.find(p => p.id === Number(route.query.plan)))
 
 // Both the list and an individual plan are addressable, including from the company dashboard.
 // Keep filters only on the current history entries, without putting names in the URL.
-const owner = session.mode + '-' + session.me.user.id
+const owner = session.mode + '-' + session.me.user.id + (department ? '-department' : '')
 const saved = window.history.state?.teachingPlans
 const initial = saved?.owner === owner ? saved : {}
 const search = ref(initial.search ?? '')
 const filter = ref(initial.filter ?? '')
-const showApplications = ref(initial.showApplications ?? false)
+const showApplications = ref(!!route.query.review || (initial.showApplications ?? false))
 const listState = computed(() => ({
   teachingPlans: { owner, search: search.value, filter: filter.value, showApplications: showApplications.value },
 }))
 async function openPlan(id) {
   const state = listState.value
   // Store the same filters for browser Back and the explicit return link.
-  await router.replace({ path: route.path, state, force: true })
-  await router.push({ path: route.path, query: { plan: id }, state })
+  await router.replace({ path: route.path, query: listQuery, state, force: true })
+  await router.push({ path: route.path, query: { ...listQuery, plan: id }, state })
 }
 const now = ref(Date.now())
 const { loading, error, reload } = useLoad(async () => {
   applications.value?.refresh()
-  rows.value = await api('/teaching/plans')
+  const plans = await api('/teaching/plans')
+  rows.value = department ? plans.filter(p => (p.responsible_user_id ?? p.owner_id) === session.me.user.id) : plans
   now.value = Date.now()
   detail.value = null
   if (isDetail.value && selectedPlan.value)
@@ -95,18 +99,19 @@ async function remind() {
 <template>
   <div class="page-heading teaching-heading">
     <div v-if="isDetail">
-      <RouterLink class="text-link back-link" :to="{path:'/teaching/plans', state:listState}">
+      <RouterLink class="text-link back-link" :to="{path:'/teaching/plans', query:listQuery, state:listState}">
         <Icon name="arrow" :size="16" />返回计划列表
       </RouterLink>
       <h1>培训计划详情</h1>
     </div>
     <div v-else>
       <p class="eyebrow">TRAINING PLANS</p>
-      <h1>讲师培训计划</h1>
-      <p>选择计划查看学员达成情况、考试成绩、作业与出勤。</p>
+      <h1>{{department?'部门培训计划':'讲师培训计划'}}</h1>
+      <p v-if="department">为授权部门的员工选课并拟定培训计划，组织发展部评审通过后可跟进学习情况。</p>
+      <p v-else>选择计划查看学员达成情况、考试成绩、作业与出勤。</p>
     </div>
     <div class="btn-row" :class="{'list-actions':canApply && !isDetail}">
-      <RouterLink to="/offline-training" class="btn white">线下场次与出勤</RouterLink>
+      <RouterLink v-if="!department" to="/offline-training" class="btn white">线下场次与出勤</RouterLink>
       <button class="btn white" :disabled="loading" @click="reload"><Icon name="refresh" :size="16" />刷新</button>
       <template v-if="canApply && !isDetail">
         <button class="btn outline" :aria-expanded="showApplications" aria-controls="plan-applications"
@@ -165,13 +170,15 @@ async function remind() {
         <span class="open-label">查看详情<Icon name="right" :size="16" /></span>
       </button>
       <Empty v-if="!rows.length" title="暂无需要跟进的培训计划"
-        text="成为计划负责人或课程加入培训计划后，可在这里查看教学与培训结果。" />
+        :text="department?'点击新建培训计划。送审后可在我的申请查看评审进度。':'成为计划负责人或课程加入培训计划后，可在这里查看教学与培训结果。'" />
       <Empty v-else-if="!visiblePlans.length" title="没有匹配的培训计划" text="尝试其他名称、负责人或计划状态。">
         <button class="btn outline" @click="search='';filter=''">清空筛选</button>
       </Empty>
-      <p v-if="rows.length" class="list-note">计划负责人可查看整项计划，内训师只看自己课程的参训情况。课程任务按每人每门课计一项。</p>
+      <p v-if="department && rows.length" class="list-note">本页显示由你负责的计划。部门计划的学员明细按当前管理范围展示。</p>
+      <p v-else-if="rows.length" class="list-note">计划负责人可查看整项计划，内训师只看自己课程的参训情况。课程任务按每人每门课计一项。</p>
     </section>
     <template v-else-if="detail">
+      <p v-if="detail.restricted_members" class="notice gold">人员或管理范围已变动，仅展示当前授权部门的成员。请联系组织发展部调整计划或发送提醒。</p>
       <section class="panel follow-banner">
         <div>
           <PlanStatus :plan="detail.plan" :editable="detail.can_manage_reminders" @saved="reload"/>
@@ -188,7 +195,7 @@ async function remind() {
         </div>
         <div v-if="detail.can_manage_reminders" class="btn-row">
           <RouterLink
-            :to="session.me?.roles.includes('ADMIN') ? '/manage/plans' : '/plans'"
+            :to="(session.me?.roles.includes('ADMIN') ? '/manage/plans' : '/plans') + '?rules=' + detail.plan.id"
             class="btn outline"
             >负责人及提醒规则</RouterLink
           ><button

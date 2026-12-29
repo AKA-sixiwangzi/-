@@ -1,20 +1,19 @@
+import { examReport, screenLimit, switchCount } from './exam-report.js'
+import { createCategory } from './categories.js'
 import { pathRoster, courseRoster } from './access-roster.js'
 import { dispatchHomework } from './demo-homework.js'
 import { saveMaterialPaper } from './material-paper.js'
 import { canStudy, grantEnrollment, migratePublicSignups, setVisibility } from './course-access.js'
 import { approveRevision } from './academy-catalog.js'
-import { stageAccess, orderedStages } from './stage-access.js'
+import { stageAccess } from './stage-access.js'
+import { dispatchPaths } from './demo-paths.js'
 import { enrichAcademy } from './electives.js'
+import { effectiveTimes } from './learning-records.js'
 import { seed } from './seed.js'
 import { coverage, credit, sameChoices } from './rules.js'
 import { POSITION_TYPES, ROLE_LABELS } from './organization.js'
 import { createDemoContent } from './demo-content.js'
 import { createDemoPlans } from './demo-plans.js'
-import {
-  normalizeDepartmentScope,
-  departmentScopeView,
-  userMatchesDepartmentScope,
-} from './department-scope.js'
 export const DEMO_KEY = 'xuri-mooc-review-v2'
 export function createDemo(storage, now = () => Date.now(), academy = false) {
   const fresh = () => academy ? enrichAcademy(seed()) : seed()
@@ -134,12 +133,12 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       if (!isAdmin && c0.owner_id !== me.id) fail('只能管理自己的课程', 403)
       return c0
     }
-    const notice = (user, title, text) =>
+    const notice = (user, title, text, link) =>
       s.notifications.push({
         id: next(s.notifications),
         user_id: user,
         title,
-        body: text,
+        body: text, link,
         created_at: iso(),
         read_at: null,
       })
@@ -258,6 +257,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
           user.id,
           '新增个人学习课程',
           courses.map((row) => row.title).join('、') + '。' + reason,
+          courses.length === 1 ? '/courses/' + courses[0].id : '/study',
         )
       }
     }
@@ -293,14 +293,14 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       s.warnings.push(w)
       s.users
         .filter((u) => u.roles.includes('ADMIN'))
-        .forEach((u) => notice(u.id, '学习异常预警 #' + w.id, type + '，请核实事件记录。'))
+        .forEach((u) => notice(u.id, '学习异常预警 #' + w.id, type + '，请核实事件记录。', '/warnings?warning=' + w.id))
     }
     const ownAttempt = (a) => {
       const t = s.attempts.find((x) => x.id === a) || fail('考试记录不存在', 404)
       if (t.user_id !== me.id) fail('无权访问他人的考试', 403)
       return t
     }
-    const finish = (a) => {
+    const finish = (a, reason = 'MANUAL') => {
       if (a.status !== 'IN_PROGRESS') return
       const e = s.exams.find((x) => x.id === a.exam_id),
         p = s.papers.find((x) => x.id === e.paper_id)
@@ -324,11 +324,12 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       a.status = pending ? 'PENDING_GRADE' : 'GRADED'
       a.score = pending ? null : score
       a.passed = !pending && score >= e.pass_score
-      a.submitted_at_ms = now()
+      a.submit_reason = reason
+      a.submitted_at_ms = reason === 'TIMEOUT' ? a.deadline_ms : now()
     }
     // Settle timed-out attempts before determining what the learner may enter.
     for (const a of s.attempts) {
-      if (a.user_id === me.id && a.status === 'IN_PROGRESS' && now() >= a.deadline_ms) finish(a)
+      if (a.user_id === me.id && a.status === 'IN_PROGRESS' && now() >= a.deadline_ms) finish(a, 'TIMEOUT')
     }
     const access = stageAccess(s, me.id)
     const ensureAccess = (courseId) => {
@@ -387,11 +388,6 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       return pathRoster(featureContext, id)
     if (method === 'GET' && /^\/admin\/courses\/\d+\/members$/.test(path))
       return courseRoster(featureContext, id)
-    const pathView = p => {
-      const view = departmentScopeView(p, s.departments)
-      if (!isAdmin) delete view.users
-      return view
-    }
     const content = createDemoContent(featureContext)
     const plans = createDemoPlans({ ...featureContext, content })
     const homework = dispatchHomework(featureContext, path, method, body)
@@ -406,6 +402,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       result = saveMaterialPaper(featureContext,id,body)
     else if (/^\/admin\/courses\/\d+\/visibility$/.test(path) && method === 'PUT')
       result = setVisibility(featureContext,id,body)
+    else if (path === '/admin/categories' && method === 'POST') result = createCategory(featureContext, body.name)
     else if (path === '/me')
       result = {
         user: me,
@@ -470,7 +467,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       s.learningRequests.push(request)
       s.users
         .filter((user) => user.active && user.roles.includes('ADMIN'))
-        .forEach((user) => notice(user.id, '新的员工加课需求 #' + request.id, reason))
+        .forEach((user) => notice(user.id, '新的员工加课需求 #' + request.id, reason, '/learning-requests?request=' + request.id))
       log('LEARNING_REQUEST_CREATE', request.id, reason)
       result = requestView(request)
     } else if (/^\/learning-requests\/\d+\/review$/.test(path) && method === 'POST') {
@@ -495,7 +492,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
         review_note: note,
         reviewed_at: iso(),
       })
-      notice(request.requester_id, '加课需求已处理 #' + id, request.status + '：' + note)
+      notice(request.requester_id, '加课需求已处理 #' + id, request.status + '：' + note, '/learning-requests?request=' + id)
       log(body.approve ? 'LEARNING_REQUEST_APPROVE' : 'LEARNING_REQUEST_REJECT', id, note)
       result = requestView(request)
     } else if (path === '/admin/course-grants' && method === 'POST') {
@@ -548,7 +545,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
         const u = s.users.find((u) => u.id === c.owner_id)
         if (!u.roles.includes('INSTRUCTOR')) u.roles.push('INSTRUCTOR')
       }
-      notice(c.owner_id, body.approve ? '课程审核通过' : '课程审核驳回', body.note)
+      notice(c.owner_id, body.approve ? '课程审核通过' : '课程审核驳回', body.note, body.approve ? '/courses/' + id + '?preview=1' : '/creation?edit=' + id)
       log('COURSE_REVIEW', id, body.note)
     } else if (/^\/courses\/\d+$/.test(path)) {
       const c = course(id)
@@ -707,7 +704,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
           const e = s.exams.find((e) => e.id === eid)
           if (!e.userIds.includes(u)) e.userIds.push(u)
         })
-        notice(u, '培训计划已发布', p.title)
+        notice(u, '培训计划已发布', p.title, '/plans?plan=' + p.id)
       })
     } else if (/^\/plans\/\d+$/.test(path)) {
       const p = s.plans.find((p) => p.id === id) || fail('计划不存在', 404)
@@ -722,84 +719,8 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
             : 0,
         })),
       }
-    } else if (path === '/paths' && method === 'GET')
-      result = s.paths
-        .filter((p) => isAdmin || p.users.includes(me.id))
-        .map(pathView)
-    else if (path === '/paths' && method === 'POST') {
-      admin()
-      const scope = normalizeDepartmentScope(body.allDepartments, body.departmentIds, s.departments)
-      result = {
-        id: next(s.paths),
-        title: body.title,
-        position_id: body.positionId ?? null,
-        grade_id: body.gradeId ?? null,
-        ...scope,
-        stages: [],
-        users: [],
-        published: false,
-      }
-      s.paths.push(result)
-    } else if (/^\/paths\/\d+\/stages$/.test(path)) {
-      admin()
-      const p = s.paths.find((p) => p.id === id)
-      if (!p || p.published) fail('已发布路线不可编辑')
-      p.stages.push({
-        ...body,
-        id: next(s.paths.flatMap((p) => p.stages)),
-        sort_order: body.sortOrder,
-      })
-    } else if (/^\/paths\/\d+\/publish$/.test(path)) {
-      admin()
-      const p = s.paths.find((p) => p.id === id)
-      if (!p?.stages.length) fail('请先配置阶段')
-      p.published = true
-    } else if (/^\/paths\/\d+\/assign$/.test(path)) {
-      admin()
-      const p = s.paths.find((p) => p.id === id)
-      if (!p?.published) fail('路线未发布')
-      if (
-        !s.departments.some((department) => department.id === body.departmentId) ||
-        !s.positions.some((position) => position.id === body.positionId)
-      )
-        fail('请选择有效的部门和岗位', 400)
-      const ids = idsFor(body.userIds, '员工', 1000)
-      const members = ids.map(
-        (userId) => s.users.find((user) => user.id === userId) || fail('员工不存在', 404),
-      )
-      if (members.some((user) => !userMatchesDepartmentScope(user, p))) {
-        fail('所选员工不在路线适用部门范围内', 400)
-      }
-      if (members.some((user) => !user.active)) fail('所选员工已停用', 409)
-      if (p.position_id != null && members.some((user) => user.position_id !== p.position_id)) {
-        fail('所选员工不在路线适用岗位范围内', 400)
-      }
-      if (
-        members.some(
-          (user) =>
-            user.department_id !== body.departmentId || user.position_id !== body.positionId,
-        )
-      )
-        fail('所选员工与选定部门或岗位不一致', 400)
-      p.users = [...new Set([...p.users, ...ids])]
-      ids.forEach((u) => p.stages.forEach((t) => t.courseIds.forEach((c) => grant(u, c))))
-    } else if (/^\/paths\/\d+$/.test(path)) {
-      const p = s.paths.find((p) => p.id === id) || fail('路线不存在', 404)
-      if (!isAdmin && !p.users.includes(me.id)) fail('无权访问', 403)
-      result = {
-        path: pathView(p),
-        stages: orderedStages(p).map(t => {
-          const row = access.stages.get(t.id)
-          if (!row && !isAdmin) fail('路线尚未发布', 403)
-          return {
-            ...row,
-            stage: t,
-            courses: t.courseIds.filter(c => isAdmin || canStudy(s,me.id,course(c))).map(courseTask),
-            exams: isAdmin ? s.exams.filter(e => e.stage_id === t.id) :
-              row.exams.map(({ id, title, passed }) => ({ id, title, passed })),
-          }
-        }),
-      }
+    } else if ((path === '/paths' || path.startsWith('/paths/')) && !path.endsWith('/certificate')) {
+      result = dispatchPaths({ ...featureContext, access, courseTask }, path, method, body)
     } else if (/^\/paths\/\d+\/certificate$/.test(path)) {
       const p = s.paths.find((p) => p.id === id)
       if (!p?.stages.length || !p.stages.every(t => access.stages.get(t.id)?.passed))
@@ -868,6 +789,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
         end_at: body.endAt,
       }
       s.exams.push(result)
+      for (const uid of members) notice(uid, '新增考试安排', result.title, '/exams?exam=' + result.id)
     } else if (/^\/exams\/\d+\/start$/.test(path)) {
       const e = s.exams.find((e) => e.id === id) || fail('考试不存在', 404)
       if (!e.userIds.includes(me.id)) fail('不在考试名单中', 403)
@@ -909,16 +831,22 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
         }
         ans.answer = body.answer
       } else if (path.endsWith('/events')) {
-        a.events = a.events || []
-        if (a.status !== 'IN_PROGRESS' || now() >= a.deadline_ms) fail('考试已结束')
-        if (!['BLUR','FOCUS'].includes(body.event)) fail('不支持的考试事件',400)
-        if (a.events.at(-1)?.type !== body.event) {
+        if (!['BLUR', 'FOCUS'].includes(body.event)) fail('不支持的考试事件', 400)
+        a.events ||= []
+        // Fullscreen and visibility signals can arrive together. Count only a
+        // transition out of focus, and settle in the same write as the event.
+        if (a.status === 'IN_PROGRESS' && a.events.at(-1)?.type !== body.event) {
           a.events.push({ type: body.event, time: now() })
-          if (body.event === 'BLUR' && a.events.filter(x=>x.type==='BLUR').length===3) {
-            const exam=s.exams.find(e=>e.id===a.exam_id)
-            warning('EXAM_SWITCH',null,null,exam.title+' · 第 '+a.attempt_no+' 次作答出现 3 次离屏，请复核。',a.id)
+          if (body.event === 'BLUR' && switchCount(a) >= screenLimit) {
+            const exam = s.exams.find(e => e.id === a.exam_id)
+            finish(a, 'SCREEN_LIMIT')
+            const message = exam.title + ' · 第 ' + a.attempt_no + ' 次作答离屏达 ' + screenLimit + ' 次，已自动交卷。'
+            warning('EXAM_SWITCH', null, null, message, a.id)
+            notice(me.id, '切屏自动交卷', message, '/attempt/' + a.id)
+            log('EXAM_AUTO_SUBMIT', a.id, message)
           }
         }
+        result = { interruptions: switchCount(a), submitted: a.status !== 'IN_PROGRESS' ? attemptView(a) : null }
       } else {
         if (path.endsWith('/submit') || now() >= a.deadline_ms) finish(a)
         result = attemptView(a)
@@ -961,7 +889,9 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       const p = s.papers.find((p) => p.id === id) || fail('试卷不存在')
       if (!isAdmin && p.owner_id !== me.id) fail('无权管理此试卷', 403)
       p.published = true
-    } else if (path === '/teaching/exams')
+    } else if (/^\/teaching\/exams\/\d+\/report$/.test(path) && method === 'GET')
+      result = examReport(featureContext, id, finish)
+    else if (path === '/teaching/exams')
       result = s.exams.filter((e) => isAdmin || e.owner_id === me.id)
     else if (path === '/warnings')
       result = s.warnings.filter((w) => isAdmin || w.user_id === me.id).toReversed()
@@ -1017,7 +947,12 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
           created_at: iso(),
         })
         Object.assign(w, { status: after, handler_id: me.id, updated_at: iso() })
-        notice(w.user_id, '预警处理更新', body.note)
+        notice(w.user_id, '预警处理更新', body.note, '/results?tab=warnings&warning=' + id)
+        if (after === 'REVIEW' || action === 'APPEAL') {
+          for (const u of s.users.filter(u => u.active && u.roles.includes('ADMIN') && u.id !== me.id)) {
+            notice(u.id, after === 'REVIEW' ? '预警待复核' : '员工申诉待核实', '预警 #' + w.id + ' · ' + body.note, '/warnings?warning=' + w.id)
+          }
+        }
         log('WARNING_' + action, id, body.note)
       }
     } else if (path === '/notifications')
@@ -1103,6 +1038,8 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       admin()
       result = s.audit.toReversed()
     } else if (path === '/dashboards/personal') {
+      const seconds = effectiveTimes(s)
+      const department = s.departments.find(d => d.id === me.department_id)?.name
       const es = s.enrollments.filter(e => e.user_id === me.id && (e.source !== 'PUBLIC' || course(e.course_id).elective))
       result = {
         summary: {
@@ -1113,7 +1050,9 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
             .reduce((sum, x) => sum + x.end - x.start, 0),
           passed_attempts: s.attempts.filter((a) => a.user_id === me.id && a.passed).length,
         },
-        courses: es.map((e) => ({ ...course(e.course_id), ...e, id: e.course_id })),
+        courses: es.map(e => ({
+          ...course(e.course_id), ...e, id: e.course_id, department, effective_seconds: seconds(e),
+        })),
       }
     } else if (path === '/dashboards/teaching')
       result = s.courses
@@ -1126,13 +1065,14 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
     else if (path === '/dashboards/company' || path.startsWith('/dashboards/company/details')) {
       managerOrAdmin()
       const visibleUsers = s.users.filter((user) => canManageUser(me, user)).map((user) => user.id)
+      const seconds = effectiveTimes(s)
       const details = s.enrollments
         .filter((e) => visibleUsers.includes(e.user_id))
         .map((e) => ({
-          ...s.users.find((u) => u.id === e.user_id),
-          ...course(e.course_id),
+          ...userSummary(s.users.find(u => u.id === e.user_id)),
+          title: course(e.course_id).title,
           ...e,
-          id: e.user_id,
+          effective_seconds: seconds(e),
         }))
       result = path.includes('details')
         ? details
@@ -1223,7 +1163,10 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
         result = s.feedback.filter((f) => f.course_id === id)
       } else {
         ensureAccess(id)
-        if (!done(me.id, id)) fail('完成课程后可评价')
+        if (!enrolled(me.id, id)) fail('请先加入课程再评价', 403)
+        if (!Number.isInteger(body.rating) || body.rating < 1 || body.rating > 5 ||
+            (body.comment != null && (typeof body.comment !== 'string' || body.comment.length > 2000)))
+          fail('请提交有效的课程评分与建议', 400)
         s.feedback = s.feedback.filter((f) => !(f.course_id === id && f.user_id === me.id))
         s.feedback.push({ ...body, course_id: id, user_id: me.id })
       }

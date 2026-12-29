@@ -689,11 +689,11 @@ onUnmounted(() => {
                   maxlength="2000"
                 />
               </div>
-              <button class="btn section-spacer" :disabled="!learning?.completed || preview">
+              <button class="btn section-spacer" :disabled="preview || (session.mode !== 'demo' && !learning?.completed)">
                 提交评价
               </button>
-              <p class="caption section-spacer">完成课程后可提交评价，最终以服务端完成状态为准。</p>
-              <RouterLink v-if="notebook && learning?.completed" class="text-link" to="/scores?tab=rate">评价本课内训师 <Icon name="right" :size="14" /></RouterLink>
+              <p class="caption section-spacer">{{ session.mode==='demo' ? '加入课程后即可评价，再次提交会更新你的课程评价。' : '完成课程后可提交评价。' }}</p>
+              <RouterLink v-if="notebook" class="text-link" :to="{path:'/faculty', query:{tab:'rate',course:id}}">评价本课内训师 <Icon name="right" :size="14" /></RouterLink>
             </form>
           </div>
         </section>

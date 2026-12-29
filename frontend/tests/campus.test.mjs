@@ -54,7 +54,7 @@ test('私人笔记按用户隔离，讨论在同课学员间共享，未授权�
   assert.throws(()=>updateRoom(state,9,1,{kind:'remove',id:1}))
 })
 
-test('一次离屏重复上报只算一次，第 3 次进预警中心，不自动交卷',()=>{
+test('一次离屏重复上报只算一次，第 3 次进预警中心并自动交卷',()=>{
   const {db,call}=demoApp()
   const id=call('/exams/1/start',7,{}).attempt.id
   const report=event=>call('/attempts/'+id+'/events',7,{event})
@@ -63,7 +63,9 @@ test('一次离屏重复上报只算一次，第 3 次进预警中心，不自�
   assert.equal(cases().length,0)
   report('BLUR');report('FOCUS');report('BLUR')
   assert.equal(cases().length,1)
-  assert.equal(db.read().attempts[0].status,'IN_PROGRESS')
+  assert.equal(db.read().attempts[0].status,'GRADED')
+  assert.equal(db.read().attempts[0].submit_reason,'SCREEN_LIMIT')
+  assert.equal(db.read().attempts[0].events.length,5)
 })
 
 test('线下计划批前无授权，批准后排期、人员与课程联动，重复审批不会再次发放',()=>{

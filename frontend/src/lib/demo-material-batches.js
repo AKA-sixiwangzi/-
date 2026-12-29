@@ -76,7 +76,7 @@ export function batchRequest(ctx, path, method, body) {
       requests.push(record)
       s.supplements = requests
       for (const u of s.users.filter(u => u.active && u.roles.includes('ADMIN') && u.id !== me.id))
-        notice(u.id, '课件补充待审核', c.title + ' · ' + topic)
+        notice(u.id, '课件补充待审核', c.title + ' · ' + topic, '/reviews?supplement=' + record.id)
       log('SUPPLEMENT_SUBMIT', record.id, topic)
       return record
     }
@@ -112,11 +112,11 @@ export function batchRequest(ctx, path, method, body) {
         addMaterial(c.id, record.topic, item, false)
       }
       for (const entry of s.enrollments.filter(e => e.course_id === c.id && ctx.enrolled(e.user_id, c.id)))
-        notice(entry.user_id, '课程新增选看资料', c.title + ' · ' + record.topic)
+        notice(entry.user_id, '课程新增选看资料', c.title + ' · ' + record.topic, '/courses/' + c.id + '?tab=materials')
     }
     Object.assign(record, { status: body.approve ? 'APPROVED' : 'REJECTED',
       reviewer_id: me.id, reviewed_at: iso(), note })
-    notice(record.author_id, body.approve ? '补充资料已发布' : '补充资料已驳回', c.title + ' · ' + note)
+    notice(record.author_id, body.approve ? '补充资料已发布' : '补充资料已驳回', c.title + ' · ' + note, '/creation')
     log('SUPPLEMENT_REVIEW', record.id, record.status + ' · ' + note)
     return record
   }

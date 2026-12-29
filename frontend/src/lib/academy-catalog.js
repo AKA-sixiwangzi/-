@@ -11,8 +11,8 @@ function member(s, id, admin = false) {
   requireValue(user && (!admin || user.roles.includes('ADMIN')), '当前身份无法执行此操作')
   return user
 }
-function notice(s, user_id, title, body) {
-  s.notifications.push({ id: next(s.notifications), user_id, title, body, created_at: when(), read_at: null })
+function notice(s, user_id, title, body, link) {
+  s.notifications.push({ id: next(s.notifications), user_id, title, body, link, created_at: when(), read_at: null })
 }
 function audit(s, actor_id, action, target, detail) {
   s.audit.push({ id: next(s.audit), actor_id, action, target, detail, created_at: when() })
@@ -26,7 +26,7 @@ export function addNeed(s, actorId, form) {
     goal: goal.trim(), delivery, due, requester: actorId, created: when(), status: 'OPEN' }
   rows.push(row)
   s.users.filter((u) => u.active && u.roles.includes('ADMIN') && u.id !== actorId)
-    .forEach((u) => notice(s, u.id, row.kind==='ACCESS'?'个人加课申请待处理':'有新课程需求待受理', row.title))
+    .forEach((u) => notice(s, u.id, row.kind==='ACCESS'?'个人加课申请待处理':'有新课程需求待受理', row.title, '/needs?handle=' + row.id))
   audit(s, actorId, 'NEED_CREATE', row.id, row.title)
   return row
 }
@@ -55,7 +55,7 @@ export function processNeed(s, actorId, id, { action, assignee, target, note, co
     s.courses.push(draft)
     row.course = draft.id
     message = '已交由' + author.display_name + '开发'
-    notice(s, assignee, '课程开发已指派', row.title + '，请在我的课程创作中编辑草稿。' + note)
+    notice(s, assignee, '课程开发已指派', row.title + '，请在我的课程创作中编辑草稿。' + note, '/creation?edit=' + draft.id)
   } else if (action === 'MERGE') {
     requireValue(row.kind !== 'ACCESS','个人加课申请请单独处理')
     const destination = rows.find((n) => n.id === target)
@@ -70,7 +70,7 @@ export function processNeed(s, actorId, id, { action, assignee, target, note, co
   }
   Object.assign(row, { status: action, reviewer: actorId, reviewed: when(), note: note.trim() })
   for (const n of rows.filter((r) => r === row || r.target === id)) {
-    notice(s, n.requester, n.kind==='ACCESS'?'个人加课处理进度':'新课需求处理进度', n.title + ' · ' + message + '。' + note)
+    notice(s, n.requester, n.kind==='ACCESS'?'个人加课处理进度':'新课需求处理进度', n.title + ' · ' + message + '。' + note, '/needs?request=' + n.id)
   }
   audit(s, actorId, 'NEED_' + action, id, message + '。' + note)
 }
@@ -117,7 +117,7 @@ export function newRevision(s, actorId, id, text) {
       records.push({ ...item, sample_id: item.sample_id ?? item.id, course_id: draft.id, id: n++ })
     }
   }
-  notice(s, draft.owner_id, '课程修订稿已生成', draft.title + ' · ' + draft.change_note + '，请在我的课程创作中编辑并送审。')
+  notice(s, draft.owner_id, '课程修订稿已生成', draft.title + ' · ' + draft.change_note + '，请在我的课程创作中编辑并送审。', '/creation?edit=' + draft.id)
   audit(s, actorId, 'REVISION_CREATE', draft.id, draft.change_note)
   return draft
 }

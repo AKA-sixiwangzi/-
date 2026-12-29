@@ -1,3 +1,4 @@
+import { inPlanScope } from './department-plan.js'
 import { planStatuses } from './plan-status.js'
 export function createDemoPlans(context) {
   const {
@@ -24,9 +25,17 @@ export function createDemoPlans(context) {
   const isTeacher = me.roles.includes('INSTRUCTOR')
   const plan = (id) => s.plans.find((row) => row.id === id) || fail('培训计划不存在', 404)
   const responsible = (row) => row.responsible_user_id ?? row.owner_id
-  const canManagePlan = (row) => isAdmin || responsible(row) === me.id
+  // Department proposals stay subject to current management scopes after approval.
+  // An administrator may explicitly reassign a plan to another responsible employee.
+  const directory = new Map(s.users.map(u => [u.id, u]))
+  const departmental = (row, actor) => row.department_manager_id === actor.id && !actor.roles.includes('ADMIN')
+  const covered = (row, actor) => !departmental(row, actor) ||
+    row.userIds.every(id => inPlanScope(actor, directory.get(id)))
+  const canManagePlan = (row) => isAdmin || (responsible(row) === me.id && covered(row, me))
   const canViewPlan = (row) =>
     canManagePlan(row) ||
+    (departmental(row, me) && responsible(row) === me.id &&
+      row.userIds.some(id => inPlanScope(me, directory.get(id)))) ||
     (isTeacher &&
       row.status === 'PUBLISHED' &&
       row.courseIds.some((id) => course(id).owner_id === me.id))
@@ -137,7 +146,7 @@ export function createDemoPlans(context) {
       state_key: state,
       sent_at: iso(),
     })
-    notice(recipient, title, text)
+    notice(recipient, title, text, (kind.startsWith('LEARNER_') ? '/plans?plan=' : '/teaching/plans?plan=') + row.id)
     return 1
   }
   const remind = (row) => {
@@ -146,7 +155,8 @@ export function createDemoPlans(context) {
     const grade = pendingGrade(row)
     const bucket = Math.floor(now() / ((row.remind_every_hours ?? 24) * 3600000))
     let sent = 0
-    const activeResponsible = s.users.some((user) => user.id === responsible(row) && user.active)
+    const lead = directory.get(responsible(row))
+    const activeResponsible = lead?.active && covered(row, lead)
     if (
       (!row.execution_status || row.execution_status === 'AUTO' || row.execution_status === 'ACTIVE') &&
       (row.execution_status === 'ACTIVE' || now() >= Date.parse(row.start_at)) &&
@@ -279,19 +289,25 @@ export function createDemoPlans(context) {
     )
   const teachingDetail = (row) => {
     if (!canViewPlan(row)) fail('无权查看此计划的教学数据', 403)
-    const full = canManagePlan(row)
-    const members = row.userIds.map((id) => userSummary(s.users.find((user) => user.id === id)))
+    const editable = canManagePlan(row)
+    const departmentView = departmental(row, me) && responsible(row) === me.id
+    if (departmentView) row = { ...row, userIds: row.userIds.filter(id => inPlanScope(me, directory.get(id))) }
+    const full = editable || departmentView
+    const members = row.userIds.map(id => userSummary(directory.get(id)))
     const courses = row.courseIds
       .map(course)
       .filter((value) => full || value.owner_id === me.id)
       .map((value) => ({
-        course: value,
-        materials: content.materialsFor(value.id),
+        course: departmentView ? { id: value.id, title: value.title, owner_id: value.owner_id } : value,
+        materials: departmentView
+          ? s.materials.filter(m => m.course_id === value.id).map(({id, title, required}) => ({id, title, required}))
+          : content.materialsFor(value.id),
         exams: row.examIds
           .map((id) => s.exams.find((exam) => exam.id === id))
           .filter((exam) => exam.courseIds.includes(value.id))
           .map(examMeta),
-        assignments: s.assignments.filter((assignment) => assignment.course_id === value.id),
+        assignments: s.assignments.filter((assignment) => assignment.course_id === value.id)
+          .map(a => departmentView ? { id: a.id, title: a.title } : a),
         learners: members.map((user) => ({
           ...user,
           completed: done(user.id, value.id),
@@ -331,7 +347,8 @@ export function createDemoPlans(context) {
               (value.course_id && course(value.course_id).owner_id === me.id)),
         )
         .map(sessionView),
-      can_manage_reminders: full,
+      can_manage_reminders: editable,
+      restricted_members: departmentView && !editable,
     }
   }
   function examMeta(exam) {
@@ -361,7 +378,9 @@ export function createDemoPlans(context) {
       Object.assign(row,{execution_status:next, execution_note:note, execution_by:me.id, execution_at:iso()})
       log('PLAN_EXECUTION',row.id,JSON.stringify({prior,next,note}))
       for (const id of new Set([...row.userIds,responsible(row)])) {
-        notice(id,'培训计划状态更新',row.title+' · '+planStatuses[next]+(note?' · '+note:''))
+        if (id === responsible(row) && !covered(row, directory.get(id))) continue
+        notice(id,'培训计划状态更新',row.title+' · '+planStatuses[next]+(note?' · '+note:''),
+          (id === responsible(row) ? '/teaching/plans?plan=' : '/plans?plan=') + row.id)
       }
       return handled(row)
     }
@@ -413,7 +432,7 @@ export function createDemoPlans(context) {
       Object.assign(row, rules(body, row))
       log('PLAN_REMINDER_RULES', row.id, JSON.stringify(body))
       if (oldResponsible !== responsible(row))
-        notice(responsible(row), '已指定为培训计划负责人', row.title)
+        notice(responsible(row), '已指定为培训计划负责人', row.title, '/teaching/plans?plan=' + row.id)
       return handled()
     }
     if ((match = path.match(/^\/plans\/(\d+)\/remind$/)) && method === 'POST') {
@@ -442,8 +461,7 @@ export function createDemoPlans(context) {
             .filter((result) => result.status === 'PENDING_GRADE')
             .forEach((result) => pendingItems.add('exam:' + result.user_id + ':' + result.exam_id))
           return {
-            ...row,
-            responsible_name: detail.plan.responsible_name,
+            ...detail.plan,
             course_count: detail.courses.length,
             member_count: detail.members.length,
             assigned_tasks: learners.length,
@@ -569,8 +587,10 @@ export function createDemoPlans(context) {
           recorded_at: null,
           recorded_by: null,
         })
-        notice(id, '线下培训安排 #' + row.id, row.title + '；地点：' + row.location)
+        notice(id, '线下培训安排 #' + row.id, row.title + '；地点：' + row.location, '/offline-training?session=' + row.id)
       }
+      if (teacher.id !== me.id && !userIds.includes(teacher.id))
+        notice(teacher.id, '线下授课安排 #' + row.id, row.title + ' · ' + row.location, '/offline-training?session=' + row.id)
       log('OFFLINE_CREATE', row.id, row.title)
       return handled(sessionView(row))
     }
@@ -637,7 +657,8 @@ export function createDemoPlans(context) {
         notice(
           record.userId,
           '线下培训出勤记录已更新 #' + row.id,
-          row.title + '；状态：' + record.status + '；成绩：' + (record.score ?? '未评分'),
+          row.title + ' · ' + ({PRESENT:'已出勤', ABSENT:'缺席', EXCUSED:'请假', REGISTERED:'待签到'})[record.status] +
+            ' · 成绩 ' + (record.score ?? '未评分'), '/offline-training?session=' + row.id,
         )
       }
       return handled()

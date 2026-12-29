@@ -1,7 +1,12 @@
-import { reactive } from 'vue'
-import { createDemo } from './demo.js'
+import { reactive, ref } from 'vue'
+import { createDemo, DEMO_KEY } from './demo.js'
 import sampleVideo from '../assets/demo-training.mp4?url'
 const memory = new Map()
+export const demoRevision = ref(0)
+let version = 0
+window.addEventListener('storage', e => {
+  if (e.key === DEMO_KEY || !e.key) demoRevision.value = ++version
+})
 export const safeStorage = {
   getItem(k) {
     try {
@@ -11,6 +16,7 @@ export const safeStorage = {
     }
   },
   setItem(k, v) {
+    if (k === DEMO_KEY && this.getItem(k) !== v) demoRevision.value = ++version
     try {
       localStorage.setItem(k, v)
     } catch {

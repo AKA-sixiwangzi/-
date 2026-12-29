@@ -38,12 +38,23 @@ const route = useRoute(),
     remindEveryHours: 24,
     pushResults: true,
   })
+let openLinked = true
 const { loading, error, reload } = useLoad(async () => {
   rows.value = await api('/plans')
   events.value = await api('/offline-sessions')
   if (manage.value) {
     ;[courses.value, users.value] = await Promise.all([api('/courses'), api('/admin/users')])
     exams.value = await api('/teaching/exams')
+  }
+  if (openLinked && !route.query.review) {
+    const target = rows.value.find(row => row.id === Number(route.query.plan))
+    if (target) detail.value = await api('/plans/' + target.id)
+    else if (route.query.rules) {
+      const plans = await api('/teaching/plans')
+      const responsible = plans.find(p => p.id === Number(route.query.rules) && p.can_manage_reminders)
+      if (responsible) openRules(responsible)
+    }
+    openLinked = false
   }
 })
 const shown = computed(() => rows.value.filter(p => !statusFilter.value || planStatus(p) === statusFilter.value))

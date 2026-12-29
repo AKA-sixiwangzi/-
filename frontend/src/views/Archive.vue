@@ -1,4 +1,6 @@
 <script setup>
+import { useRoute } from 'vue-router'
+import { categories as categoryNames } from '../lib/categories.js'
 import AccessRoster from '../components/AccessRoster.vue'
 import { courseAccessCounts } from '../lib/access-roster.js'
 import CourseVisibility from '../components/CourseVisibility.vue'
@@ -19,7 +21,7 @@ function changeAccess() {
   accessCourse.value = rosterCourse.value
   rosterCourse.value = null
 }
-const search=ref(''), tab=ref('全部'), category=ref(''), inspect=ref(null), edit=ref(null), reason=ref('')
+const search=ref(''), tab=ref('全部'), category=ref(String(useRoute().query.category || '')), inspect=ref(null), edit=ref(null), reason=ref('')
 const name=(id)=>data.value.users.find((u)=>u.id===id)?.display_name||'—'
 const code=(id)=>'XN-'+String(id).padStart(3,'0')
 const tags = {全部:[],当前版:['PUBLISHED'],草稿:['DRAFT','REJECTED'],待审版:['PENDING'],历史版:['ARCHIVED']}
@@ -38,7 +40,7 @@ const families = computed(()=>{
     return g
   })
 })
-const categories = computed(()=>[...new Set(data.value.courses.map((c)=>c.category))])
+const categories = computed(()=>[...new Set([...categoryNames(data.value), ...data.value.courses.map(c=>c.category)])])
 const filtered=computed(()=>families.value.map((group)=>{
   const q=search.value.trim().toLowerCase()
   const versions=group.versions.filter((c)=>
@@ -68,7 +70,7 @@ async function create(){
     <div class="page-heading">
       <div><p class="eyebrow">COURSE ARCHIVE</p><h1>全部课程</h1>
         <p>按课程编号保留每次发布的课件、审核记录和学习情况。</p></div>
-      <RouterLink class="btn" to="/reviews"><Icon name="shield" :size="16"/>前往课程审核</RouterLink>
+      <div class="btn-row"><RouterLink class="btn outline" to="/manage/categories">课程分类管理</RouterLink><RouterLink class="btn" to="/reviews"><Icon name="shield" :size="16"/>前往课程审核</RouterLink></div>
     </div>
     <section class="panel filter-bar">
       <div class="tabs">

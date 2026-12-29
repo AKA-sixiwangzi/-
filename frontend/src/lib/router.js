@@ -25,6 +25,8 @@ import TeachingPlans from '../views/TeachingPlans.vue'
 import Portal from '../views/Portal.vue'
 import Needs from '../views/Needs.vue'
 import Archive from '../views/Archive.vue'
+import Categories from '../views/Categories.vue'
+import Faculty from '../views/Faculty.vue'
 import AcademyScores from '../views/AcademyScores.vue'
 import { h } from 'vue'
 function campus(review,original) {
@@ -34,7 +36,10 @@ const routes = [
   { path: '/dashboard', component: Home, meta: {title:'学习工作台', review:true} },
   { path: '/study', component: Portal, meta: {title:'我的学习', review:true} },
   { path: '/intro/:id', component: Portal, meta: {title:'课程介绍', review:true} },
-  { path: '/scores', component: AcademyScores, meta: {title:'学习积分与讲师评价', review:true} },
+  { path: '/scores', component: AcademyScores, meta: {title:'学习积分榜', review:true},
+    beforeEnter: to => ['teacher','rate'].includes(to.query.tab) ? {path:'/faculty',query:to.query} : true },
+  { path: '/faculty', component: Faculty, meta: {title:'师资中心', review:true} },
+  { path: '/manage/categories', component: Categories, meta: {title:'课程分类管理', roles:['ADMIN'], review:true} },
   { path: '/archive', component: Archive, meta: {title:'全部课程与版本', roles:['ADMIN'], review:true} },
   { path: '/needs', component: Needs, meta: {title:'新课需求', review:true} },
   { path: '/', component: campus(Portal,Home), meta: { title: '学习工作台' } },
@@ -59,7 +64,7 @@ const routes = [
     meta: { title: '题库与考试管理', roles: ['INSTRUCTOR', 'ADMIN'] },
   },
   { path: '/manage/plans', component: Plans, meta: { title: '培训计划管理', roles: ['ADMIN'] } },
-  { path: '/manage/paths', component: Paths, meta: { title: '成长路线管理', roles: ['ADMIN'] } },
+  { path: '/manage/paths', component: Paths, meta: { title: '成长路线管理', roles: ['ADMIN', 'MANAGER'] } },
   {
     path: '/learning-requests',
     component: LearningRequests,

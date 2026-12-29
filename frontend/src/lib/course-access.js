@@ -61,7 +61,7 @@ export function setVisibility(ctx, id, body) {
   c.elective = body.public
   for (const uid of ids) {
     grantEnrollment(s, uid, id, iso())
-    notice(uid,'新增个人学习课程', c.title + '。' + reason)
+    notice(uid,'新增个人学习课程', c.title + '。' + reason, '/courses/' + id)
   }
   if (!body.public) {
     const lessons = new Set(s.lessons.filter(l => l.course_id === id).map(l => l.id))

@@ -1,4 +1,5 @@
 <script setup>
+import { useRoute } from 'vue-router'
 import { ref, computed } from 'vue'
 import { api, perform, ui, session } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
@@ -8,6 +9,8 @@ import Modal from '../components/Modal.vue'
 import Status from '../components/Status.vue'
 import LoadState from '../components/LoadState.vue'
 import Empty from '../components/Empty.vue'
+const route = useRoute()
+let linked = false
 const rows = ref([]),
   filter = ref('all'),
   detail = ref(null),
@@ -20,7 +23,11 @@ const labels = {
   POSITION_JUMP: '播放位置异常',
   EXAM_SWITCH: '考试切屏风险',
 }
-const { loading, error, reload } = useLoad(async () => (rows.value = await api('/warnings')))
+const { loading, error, reload } = useLoad(async () => {
+  rows.value = await api('/warnings')
+  const target = rows.value.find(w => w.id === Number(route.query.warning))
+  if (!linked && target) { linked = true; await open(target) }
+})
 const filtered = computed(() =>
   rows.value.filter((w) => filter.value === 'all' || w.status === filter.value),
 )

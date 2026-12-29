@@ -181,6 +181,7 @@ export function seed() {
       user_id: user,
       course_id: course,
       completed: course === 2,
+      completed_at: course === 2 ? later(-3) : null,
       enrolled_at: later(-7),
     })),
   )
@@ -396,7 +397,7 @@ export function seed() {
       {
         id: 1,
         user_id: 7,
-        title: '你的岗位成长路线已更新',
+        title: '你的岗位成长路线已更新', link: '/paths?path=1',
         body: '新员工岗位基础训练营已开放，请在截止日期前完成学习与考核。',
         created_at: later(-1),
         read_at: null,

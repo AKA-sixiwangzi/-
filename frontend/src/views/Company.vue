@@ -1,4 +1,6 @@
 <script setup>
+import LearningExport from '../components/LearningExport.vue'
+import { completionText } from '../lib/learning-records.js'
 import { ref, computed } from 'vue'
 import { api, download, session, perform, toast } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
@@ -9,7 +11,8 @@ import Empty from '../components/Empty.vue'
 const data = ref(null),
   page = ref(0),
   details = ref([]),
-  search = ref('')
+  search = ref(''),
+  status = ref('all')
 const { loading, error, reload } = useLoad(async () => {
   data.value = await api('/dashboards/company')
   details.value = data.value.details || []
@@ -21,7 +24,9 @@ const ratio = computed(() =>
       : 0,
   ),
   filtered = computed(() =>
-    details.value.filter((r) => (r.display_name + ' ' + r.title).includes(search.value)),
+    details.value.map(r => ({...r, department: data.value?.departments.find(d => d.id === r.department_id)?.name}))
+      .filter(r => [r.display_name, r.title, r.employee_no, r.username, r.department].join(' ').toLowerCase()
+        .includes(search.value.trim().toLowerCase()) && (status.value === 'all' || !!r.completed === (status.value === 'done'))),
   )
 async function paginate(delta) {
   await perform(async () => {
@@ -60,7 +65,7 @@ async function exportReport() {
     </div>
     <div class="btn-row">
       <RouterLink v-if="session.mode==='demo'" to="/scores" class="btn white">学习积分榜</RouterLink>
-      <RouterLink v-if="session.mode==='demo'&&session.me.roles.includes('ADMIN')" to="/scores?tab=teacher" class="btn white">内训师得分</RouterLink>
+      <RouterLink v-if="session.mode==='demo'&&session.me.roles.includes('ADMIN')" to="/faculty?tab=teacher" class="btn white">内训师得分</RouterLink>
       <button class="btn white" @click="reload"><Icon name="refresh" :size="16" />刷新</button
       ><button class="btn" @click="exportReport">
         <Icon name="download" :size="16" />导出任务明细
@@ -167,7 +172,7 @@ async function exportReport() {
         </header>
         <div v-for="p in data.plans" :key="p.id" class="plan-progress">
           <div>
-            <RouterLink v-if="session.mode==='demo' && session.me.roles.includes('ADMIN')" :to="'/teaching/plans?plan='+p.id" class="text-link">{{ p.title }}　查看明细 →</RouterLink>
+            <RouterLink v-if="session.mode==='demo' && (session.me.roles.includes('ADMIN') || p.responsible_user_id===session.me.user.id)" :to="'/teaching/plans?plan='+p.id" class="text-link">{{ p.title }}　查看明细 →</RouterLink>
             <strong v-else>{{ p.title }}</strong
             ><small>截止 {{ dateText(p.due_at) }}</small>
           </div>
@@ -183,18 +188,22 @@ async function exportReport() {
         </div>
       </section>
       <section class="section-spacer">
-        <header class="section-title">
+        <header class="section-title record-tools">
           <div>
             <h2>任务明细</h2>
-            <p v-if="session.mode==='demo'">当前范围内共 {{ filtered.length }} 条，导出结果随筛选同步</p>
-            <p v-else>当前第 {{ Math.floor(page / 200) + 1 }} 页 · 每页最多200条</p>
+            <p v-if="session.mode==='demo'">共 {{ filtered.length }} 条 · 北京时间 · 导出当前筛选结果</p>
+            <p v-else>当前第 {{ Math.floor(page / 200) + 1 }} 页 · 学习记录仅导出本页筛选结果</p>
           </div>
-          <div class="search-input">
-            <Icon name="search" :size="16" /><input
+          <div class="btn-row">
+            <input type="search"
               v-model="search"
-              :placeholder="session.mode==='demo'?'筛选姓名 / 课程':'筛选本页姓名 / 课程'"
+              :placeholder="session.mode==='demo'?'姓名、工号、部门或课程':'筛选本页姓名 / 课程'"
               aria-label="筛选任务明细"
             />
+            <select v-model="status" aria-label="筛选学习状态">
+              <option value="all">全部状态</option><option value="done">已完成</option><option value="pending">待完成</option>
+            </select>
+            <LearningExport :records="filtered" :label="session.me.roles.includes('ADMIN') ? '公司' : '部门'" />
           </div>
         </header>
         <div class="table-wrap" v-if="filtered.length">
@@ -202,23 +211,25 @@ async function exportReport() {
             <thead>
               <tr>
                 <th>员工</th>
-                <th>部门 ID</th>
+                <th>部门</th>
                 <th>课程</th>
                 <th>状态</th>
-                <th>完成时间</th>
+                <th v-if="session.mode==='demo'">有效时长（秒）</th>
+                <th>学习完成时间</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="(r, i) in filtered" :key="r.id + '-' + r.course_id + '-' + i">
                 <td>{{ r.display_name }}</td>
-                <td>{{ r.department_id || '—' }}</td>
+                <td>{{r.department || (r.department_id == null ? '未设置部门' : '部门 #' + r.department_id)}}</td>
                 <td>{{ r.title }}</td>
                 <td>
                   <span :class="['status', r.completed ? 'completed' : 'draft']">{{
                     r.completed ? '已完成' : '待完成'
                   }}</span>
                 </td>
-                <td>{{ dateText(r.completed_at) }}</td>
+                <td v-if="session.mode==='demo'">{{ Number(r.effective_seconds ?? 0).toFixed(1) }}</td>
+                <td>{{ completionText(r) }}</td>
               </tr>
             </tbody>
           </table>
@@ -239,6 +250,13 @@ async function exportReport() {
   >
 </template>
 <style scoped>
+.record-tools {flex-wrap:wrap}
+.record-tools input,.record-tools select {max-width:100%;font-size:13px}
+.record-tools p {font-size:12px}
+@media(max-width:580px) {
+  .record-tools .btn-row {width:100%}
+  .record-tools input {width:100%}
+}
 .donut-row {
   display: flex;
   align-items: center;

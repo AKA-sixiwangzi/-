@@ -1,4 +1,6 @@
 <script setup>
+import LearningExport from './LearningExport.vue'
+import { completionText } from '../lib/learning-records.js'
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, perform, session, ui } from '../lib/api.js'
@@ -57,6 +59,9 @@ const visible = computed(() => students.value.filter(u => {
     (filter.value === 'missing' && u.count < work.value.assignments.length) ||
     (filter.value === 'graded' && u.evaluated && u.evaluated === work.value.assignments.length))
 }))
+const records = computed(() => (student.value ? [student.value] : visible.value).map(u => ({
+  ...u, course_id: props.courseId, title: course.value.title,
+})))
 const pendingCount = computed(() => work.value.submissions.filter(s => s.score == null).length)
 const time = seconds => {
   const n = Math.floor(seconds || 0)
@@ -105,7 +110,10 @@ async function grade(sub) {
           <p v-if="student">{{student.department}}　·　{{course.title}}</p>
           <p v-else>参训 {{students.length}} 人　·　已布置 {{work.assignments.length}} 项作业　·　待评价 {{pendingCount}} 份</p>
         </div>
-        <button v-if="!student && course.status!=='ARCHIVED'" class="btn" @click="creating=true"><Icon name="plus" :size="16"/>布置新作业</button>
+        <div class="btn-row">
+          <LearningExport :records="records" label="课程" />
+          <button v-if="!student && course.status!=='ARCHIVED'" class="btn" @click="creating=true"><Icon name="plus" :size="16"/>布置新作业</button>
+        </div>
       </header>
       <section v-if="!student" class="panel">
         <header class="heading">
@@ -119,11 +127,12 @@ async function grade(sub) {
           </div>
         </header>
         <div v-if="visible.length" class="people">
-          <div class="person head"><span>学员 / 部门</span><span>学习状态</span><span>有效时长</span><span>已交 / 应交</span><span>待评价</span><span>操作</span></div>
+          <div class="person head"><span>学员 / 部门</span><span>学习状态</span><span>有效时长</span><span>学习完成时间</span><span>已交 / 应交</span><span>待评价</span><span>操作</span></div>
           <RouterLink v-for="u in visible" :key="u.id" class="person" :to="{path:'/teaching',query:{course:courseId,learner:u.id}}">
             <span><strong>{{u.display_name}}</strong><small>{{u.department}}{{u.employee_no ? ' · '+u.employee_no : ''}}</small></span>
             <span>{{u.completed ? '已完成':'待完成'}}</span>
             <span>{{time(u.effective_seconds)}}</span>
+            <span class="completed-at"><em>学习完成时间　</em>{{completionText(u)}}</span>
             <span><em>已交 </em>{{u.count}} / {{work.assignments.length}} 份</span>
             <span :class="{attention:u.pending}"><em>待评价 </em>{{u.pending}} 份</span>
             <b>查看详情 <Icon name="right" :size="14"/></b>
@@ -166,7 +175,7 @@ async function grade(sub) {
           </section>
           <aside class="panel">
             <h2>课程学习情况</h2>
-            <div v-if="student.completed_at" class="line"><span>完成时间</span>{{dateText(student.completed_at)}}</div>
+            <div class="line"><span>学习完成时间</span>{{completionText(student)}}</div>
             <template v-if="record">
               <div class="line" v-for="lesson in record.lessons" :key="lesson.id">
                 <span>{{lesson.title}}<small>有效时长 {{time(lesson.effective_seconds)}}</small></span>
@@ -215,7 +224,7 @@ async function grade(sub) {
 .heading {flex-wrap:wrap}
 .heading .btn-row input,.heading .btn-row select {font-size:13px;max-width:100%}
 .people {margin-top:16px}
-.person {display:grid;align-items:center;gap:10px;grid-template-columns:1.6fr 1fr 1fr 1fr .8fr 95px;border-bottom:1px solid #eef2f7;padding:18px;font-size:14px}
+.person {display:grid;align-items:center;gap:10px;grid-template-columns:1.6fr .8fr 1fr 1.6fr 1fr .7fr 95px;border-bottom:1px solid #eef2f7;padding:18px;font-size:14px}
 .person:not(.head):hover {background:#f5f9ff}
 .person.head {font-size:12px;color:#607590;background:#f4f7fb;padding-block:13px}
 .person strong,.person b {color:var(--blue)}
@@ -238,7 +247,8 @@ async function grade(sub) {
 .line {font-size:13px}
 .line b {flex:none;color:var(--blue)}
 aside h3 {margin-top:28px}
-@media(max-width:820px) {
+@media(max-width:960px) {
+  .completed-at {grid-column:1/-1;grid-row:3;color:#607590}
   .columns {grid-template-columns:minmax(0,1fr)}
   .person {grid-template-columns:1.3fr 1fr 1fr;font-size:12px;padding:14px 0}
   .person.head {display:none}

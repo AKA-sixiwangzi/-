@@ -72,7 +72,7 @@ watch(
   async () => {
     mobile.value = false
     unread.value = 0
-    if (session.me && !(session.mode === 'api' && session.me.user?.must_change_password))
+    if (session.mode === 'api' && session.me && !session.me.user?.must_change_password)
       try {
         unread.value = (await api('/notifications')).filter((n) => !n.read_at).length
       } catch {}
@@ -102,11 +102,11 @@ async function leave() {
 <template>
   <RouterView v-if="route.path === '/login'" />
   <div v-else-if="session.mode==='demo'" class="academy-shell">
-    <AcademyNav :unread="unread" :manager-id="managerDemoId()" @switch="persona"/>
+    <AcademyNav :manager-id="managerDemoId()" @switch="persona"/>
     <main class="page-main">
       <RouterView :key="route.fullPath + '-' + session.demoId + '-' + session.mode" />
     </main>
-    <footer class="campus-footer"><span>旭能学院　·　企业学习平台</span><span>V2.2.1 评审版　 /　仅本地演示，数据不进入正式培训档案</span></footer>
+    <footer class="campus-footer"><span>旭能学院　·　企业学习平台</span><span>V2.3 评审版　 /　仅本地演示，数据不进入正式培训档案</span></footer>
   </div>
   <div v-else class="app-shell">
     <div v-if="mobile" class="nav-shade" @click="mobile = false" />

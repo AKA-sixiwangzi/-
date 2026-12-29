@@ -1,4 +1,5 @@
 <script setup>
+import { useRoute } from 'vue-router'
 import { ref } from 'vue'
 import { api, perform, resource, session, ui } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
@@ -7,6 +8,8 @@ import Status from '../components/Status.vue'
 import LoadState from '../components/LoadState.vue'
 import Empty from '../components/Empty.vue'
 import Icon from '../components/Icon.vue'
+const route = useRoute()
+let linked = false
 const rows = ref([]),
   selected = ref(null),
   detail = ref(null),
@@ -17,6 +20,12 @@ const rows = ref([]),
 const { loading, error, reload } = useLoad(async () => {
   rows.value = await api('/admin/courses/pending')
   if (session.mode === 'demo') supplements.value = await api('/admin/supplements')
+  if (linked) return
+  linked = true
+  const target = rows.value.find(c => c.id === Number(route.query.course))
+  const item = supplements.value.find(row => row.id === Number(route.query.supplement))
+  if (target) await open(target)
+  else if (item) inspectExtra(item)
 })
 function inspectExtra(item) {
   extra.value = item

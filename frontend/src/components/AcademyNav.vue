@@ -2,8 +2,9 @@
 import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { session, ui } from '../lib/api.js'
+import ReminderBell from './ReminderBell.vue'
 import Icon from './Icon.vue'
-defineProps({ unread:Number, managerId:Number })
+defineProps({ managerId:Number })
 defineEmits(['switch'])
 const route=useRoute(),router=useRouter()
 const panel=ref(null), keyword=ref(''), search=ref(null)
@@ -16,11 +17,11 @@ const links=computed(()=>[
 ])
 const groups=computed(()=>[
   ['学习与成长', [['/dashboard','home','学习工作台'],['/courses','book','课程中心'],['/study','folder','我的学习'],['/paths','route','成长路线'],['/plans','calendar','培训计划'],['/offline-training','teach','线下培训与出勤']]],
-  ['学习记录', [['/exams','exam','考试中心'],['/study?tab=work','list','课后作业'],['/study?tab=notes','file','学习笔记'],['/study?tab=saved','bookmark','收藏课程'],['/results','award','培训成果与证书'],['/scores','trend','学习积分榜']]],
-  ['共创与服务', [['/creation','plus','我的课程创作'],['/needs','send','个人加课与新课需求'],['/messages','bell','消息中心'],['/settings','settings','运行与账户设置']]],
-  ...(teaching.value ? [['授课与考核',[['/teaching','teach','我的课程 · 授课工作台'],['/teaching/plans','calendar','讲师培训计划'],['/assessment','exam','题库、考试与阅卷'],['/scores?tab=teacher','chart','内训师得分']]]] : []),
-  ...(admin.value ? [['组织发展部',[['/company','chart','公司培训看板'],['/archive','layers','全部课程与版本'],['/manage/plans','calendar','计划管理与评审'],['/manage/paths','route','成长路线管理'],['/learning-requests','book','加课申请与授权'],['/reviews','shield','课程与资料审核'],['/warnings','warning','预警中心'],['/users','users','组织与人员']]]] :
-    manager.value ? [['我的部门',[['/company','chart','部门培训看板'],['/learning-requests','book','加课申请与授权']]]] : [])
+  ['学习记录', [['/exams','exam','考试中心'],['/study?tab=work','list','课后作业'],['/study?tab=notes','file','学习笔记'],['/study?tab=saved','bookmark','收藏课程'],['/results','award','学习记录与培训成果'],['/scores','trend','学习积分榜']]],
+  ['共创与服务', [['/faculty','teach','师资中心'],['/creation','plus','我的课程创作'],['/needs','send','个人加课与新课需求'],['/messages','bell','提醒中心'],['/settings','settings','运行与账户设置']]],
+  ...(teaching.value ? [['授课与考核',[['/teaching','teach','我的课程 · 授课工作台'],['/teaching/plans','calendar','讲师培训计划'],['/assessment','exam','题库、考试与阅卷']]]] : []),
+  ...(admin.value ? [['组织发展部',[['/company','chart','公司培训看板'],['/archive','layers','全部课程与版本'],['/manage/categories','book','课程分类管理'],['/manage/plans','calendar','计划管理与评审'],['/manage/paths','route','成长路线管理'],['/learning-requests','book','加课申请与授权'],['/reviews','shield','课程与资料审核'],['/warnings','warning','预警中心'],['/users','users','组织与人员']]]] :
+    manager.value ? [['我的部门',[['/company','chart','部门培训看板'],['/teaching/plans?scope=department','calendar','部门培训计划'],['/manage/paths','route','成长路线管理'],['/learning-requests','book','加课申请与授权']]]] : [])
 ])
 const studyPage=computed(()=> ['/dashboard','/results','/scores','/offline-training'].includes(route.path))
 const attempt=computed(()=>route.path.startsWith('/attempt/'))
@@ -51,7 +52,7 @@ function submit(){router.push({path:'/courses',query:keyword.value.trim()?{q:key
         <input ref="search" v-model="keyword" placeholder="搜索课程、讲师" aria-label="全站搜索课程或讲师"/>
         <button aria-label="搜索" type="submit"><Icon name="search" :size="18"/></button>
       </form>
-      <RouterLink to="/messages" class="icon-btn notification-btn" aria-label="消息中心"><Icon name="bell"/><i v-if="unread"/></RouterLink>
+      <ReminderBell/>
       <label class="campus-person">
         <span class="avatar">{{ session.me?.user.display_name[0] }}</span>
         <span>{{session.me?.user.display_name}}<small>{{admin?'组织发展部':teaching?'内训师':manager?'部门负责人':'普通员工'}}</small></span><Icon name="down" :size="14"/>
@@ -62,13 +63,6 @@ function submit(){router.push({path:'/courses',query:keyword.value.trim()?{q:key
         </select>
       </label>
       <button class="campus-menu" @click="panel.showModal()"><Icon name="home" :size="17"/>全部功能</button>
-    </div>
-  </div>
-  <div v-if="!exam && (admin||teaching||manager)" class="campus-extra">
-    <div class="campus-row"><b>{{admin?'组织发展部':manager?'部门管理':'授课中心'}}</b>
-       <template v-for="group in groups.slice(3).reverse()" :key="group[0]">
-         <RouterLink v-for="[to,icon,title] in group[1]" :key="to" :to="to">{{title}}</RouterLink>
-       </template>
     </div>
   </div>
 </header>

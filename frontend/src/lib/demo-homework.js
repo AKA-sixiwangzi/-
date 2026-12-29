@@ -107,7 +107,7 @@ export function dispatchHomework(ctx, path, method, body) {
       score: null, feedback: null, graded_at: null, grader_id: null,
     })
     const owner = course(task.course_id).owner_id
-    if (owner !== me.id) notice(owner, '作业待评价', me.display_name + ' 已提交《' + task.title + '》')
+    if (owner !== me.id) notice(owner, '作业待评价', me.display_name + ' 已提交《' + task.title + '》', '/teaching?course=' + task.course_id + '&learner=' + me.id)
     return handled()
   }
   if ((match = path.match(/^\/submissions\/(\d+)\/(attachment|grade)$/))) {
@@ -126,7 +126,7 @@ export function dispatchHomework(ctx, path, method, body) {
       const feedback = required(body.feedback, 2000, '评价反馈')
       Object.assign(sub, { score: body.score, feedback, graded_at: iso(), grader_id: me.id })
       log('ASSIGNMENT_GRADE', sub.id, String(body.score))
-      notice(sub.user_id, '作业评价已发布', '《' + task.title + '》得分 ' + body.score + '，请到课程作业中查看反馈。')
+      notice(sub.user_id, '作业评价已发布', '《' + task.title + '》得分 ' + body.score + '，请到课程作业中查看反馈。', '/courses/' + task.course_id + '?tab=homework')
       return handled()
     }
   }

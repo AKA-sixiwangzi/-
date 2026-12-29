@@ -254,6 +254,8 @@ export function createDemoContent(context) {
         fail('请配置视频章节或必读资料', 400)
       materials.forEach(validateMaterial)
       row.status = 'PENDING'
+      for (const u of s.users.filter(u => u.active && u.roles.includes('ADMIN') && u.id !== row.owner_id))
+        notice(u.id, '新课程待审核', row.title, '/reviews?course=' + id)
       return handled()
     }
     if ((match = path.match(/^\/materials\/(\d+)\/acknowledge$/)) && method === 'POST') {
@@ -333,7 +335,7 @@ export function createDemoContent(context) {
           attempt.score = attempt.answers.reduce((total, row) => total + row.score, 0)
           attempt.status = 'GRADED'
           attempt.passed = attempt.score >= view.exam.pass_score
-          notice(attempt.user_id, '考试阅卷已完成', view.exam.title + '；成绩：' + attempt.score)
+          notice(attempt.user_id, '考试阅卷已完成', view.exam.title + '；成绩：' + attempt.score, '/attempt/' + attempt.id)
         }
         log('EXAM_GRADE', attempt.id, '题目 #' + question.id + '；分数：' + body.score)
         return handled()

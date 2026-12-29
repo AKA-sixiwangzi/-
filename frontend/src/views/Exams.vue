@@ -2,6 +2,7 @@
 import { ref, computed, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { api, perform, ui, toast, session } from '../lib/api.js'
+import { blurLimitSeconds, screenLimit, submitLabels } from '../lib/exam-report.js'
 import { useLoad } from '../lib/load.js'
 import { dateText } from '../lib/rules.js'
 import Icon from '../components/Icon.vue'
@@ -53,7 +54,8 @@ const { loading, error, reload } = useLoad(async () => {
 })
 onUnmounted(() => clearTimeout(refreshTimer))
 function scoreLabel(attempt) {
-  return attempt.score == null ? '待阅卷' : attempt.score + ' 分 · ' + (attempt.passed ? '已通过' : '未通过')
+  const reason = attempt.submit_reason === 'SCREEN_LIMIT' ? submitLabels.SCREEN_LIMIT + ' · ' : ''
+  return reason + (attempt.score == null ? '待阅卷' : attempt.score + ' 分 · ' + (attempt.passed ? '已通过' : '未通过'))
 }
 function submittedAt(attempt) {
   return attempt.submitted_at_ms ? dateText(new Date(attempt.submitted_at_ms).toISOString()) : ''
@@ -99,7 +101,7 @@ async function start(e, focus = false) {
     >
   </div>
   <div class="notice exam-info">
-    <div>答题时离开页面会遮住试题，计时继续。第 3 次有效离屏将提醒管理员核实。短暂失焦不计次。</div>
+    <div>答题时离开页面会遮住试题，计时继续。{{ review ? '切换标签页、最小化或连续失焦满 ' + blurLimitSeconds + ' 秒计一次离屏。第 ' + screenLimit + ' 次有效离屏将自动交卷并通知管理员。' : '第 3 次有效离屏将提醒管理员核实。' }}短暂失焦不计次。</div>
     <div v-if="fullScreenAvailable">选择全屏答题后，退出全屏也会记录。浏览器无法锁定其他设备或应用。</div>
     <RouterLink v-if="selected" class="text-link" to="/exams">取消指定考试，查看全部</RouterLink>
   </div>

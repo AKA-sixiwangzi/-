@@ -1,4 +1,5 @@
 <script setup>
+import { useRoute } from 'vue-router'
 import ParticipantPicker from '../components/ParticipantPicker.vue'
 import { ref, computed, watch } from 'vue'
 import { api, demo, perform, ui, session } from '../lib/api.js'
@@ -10,6 +11,8 @@ import Modal from '../components/Modal.vue'
 import LoadState from '../components/LoadState.vue'
 import Empty from '../components/Empty.vue'
 
+const route = useRoute()
+let linked = false
 const admin = computed(() => session.me?.roles.includes('ADMIN')),
   rows = ref([]),
   options = ref({ users: [], courses: [], paths: [] }),
@@ -45,6 +48,8 @@ const { loading, error, reload } = useLoad(async () => {
   rows.value = requests
   options.value = choices
   org.value = organization
+  const target = requests.find(r => r.id === Number(route.query.request))
+  if (!linked && target) { linked = true; inspect(target) }
 })
 const filtered = computed(() =>
   rows.value.filter((row) => filter.value === 'all' || row.status === filter.value),
