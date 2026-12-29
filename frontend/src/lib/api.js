@@ -152,9 +152,13 @@ export async function changeMode(mode) {
   await loadMe()
 }
 export async function switchDemo(id) {
-  session.demoId = Number(id)
+  // Load the selected account before the keyed view mounts. The homepage
+  // reads the profile and the learner id together during setup.
+  const userId = Number(id)
+  const me = demo.dispatch('/me', { userId })
+  session.me = me
+  session.demoId = userId
   safeStorage.setItem('xuri-review-user', id)
-  await loadMe()
 }
 const temporaryFiles = new Map()
 function fileType(file) {

@@ -124,3 +124,30 @@ export function currentFunction(groups, route) {
   })
   return (precise || base)?.to
 }
+
+// Top-level destinations stay one click away. Their adjacent arrows reveal
+// related tools. Keep role-specific tools under their own visible headings.
+export function topNavigation(groups) {
+  const entries = new Map(groups.flatMap(g => g.items).map(entry => [entry.to, entry]))
+  const link = (path, children = []) => ({
+    name: entries.get(path).label, to: path,
+    items: children.map(to => entries.get(to)),
+  })
+  return [
+    { name: '学院首页', to: '/', items: [] },
+    link('/courses', ['/creation', '/needs', '/study?tab=saved']),
+    link('/study', ['/dashboard', '/study?tab=work', '/study?tab=notes', '/results', '/scores', '/offline-training']),
+    link('/paths'), link('/plans'), link('/exams'), link('/faculty'),
+    ...groups.filter(group => group.work),
+  ]
+}
+
+export function activeSection(sections, current, route) {
+  if (/^\/(courses|intro)\//.test(route.path)) return '课程中心'
+  if (route.path.startsWith('/attempt/')) return route.query.from === 'results' ? '我的学习' : '考试中心'
+  const destination = current || route.path
+  // Attendance has both teaching and personal context. The teaching view
+  // includes the registration controls for instructors.
+  const hasItem = s => s.items.some(item => item.to === destination)
+  return (sections.find(s => s.work && hasItem(s)) || sections.find(s => s.to === destination || hasItem(s)))?.name
+}

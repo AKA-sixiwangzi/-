@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { currentFunction, findFunctions, navigationGroups } from '../src/lib/academy-navigation.js'
+import { activeSection, currentFunction, findFunctions, navigationGroups, topNavigation } from '../src/lib/academy-navigation.js'
 
 const menu = (...roles) => navigationGroups(['EMPLOYEE', ...roles])
 const urls = groups => groups.flatMap(group => group.items.map(item => item.to))
@@ -67,4 +67,46 @@ test('同一路径下按当前参数定位到正确分区，兼任教师的负�
   assert.equal(current('/assessment',{tab:'grading'}),'/assessment?tab=grading')
   assert.equal(current('/results',{tab:'wrong'}),'/results')
   assert.equal(current('/'),undefined)
+})
+
+test('顶栏直接展示七个学习入口和当前身份的全部工作栏目，原有功能均可到达', () => {
+  const direct = ['/', '/courses', '/study', '/paths', '/plans', '/exams', '/faculty']
+  for (const [roles, names] of [
+    [[], []], [['INSTRUCTOR'], ['授课工作']], [['MANAGER'], ['部门管理']],
+    [['MANAGER', 'INSTRUCTOR'], ['部门管理', '授课工作']],
+    [['ADMIN'], ['培训管理', '课程管理', '授课工作']],
+  ]) {
+    const groups = menu(...roles)
+    const nav = topNavigation(groups)
+    assert.deepEqual(nav.filter(x => x.to).map(x => x.to), direct)
+    assert.deepEqual(nav.filter(x => x.work).map(x => x.name), names)
+    assert.ok(nav.every(x => x.items.length <= 6))
+    const destinations = new Set([...direct.slice(1), '/messages', '/settings', ...urls(nav)])
+    assert.deepEqual(destinations, new Set(urls(groups)))
+    assert.ok(nav.find(x => x.to === '/study').items.some(x => x.to === '/offline-training'))
+    assert.ok(nav.find(x => x.to === '/courses').items.some(x => x.to === '/creation'))
+  }
+})
+
+test('顶栏按子页面和角色定位，区分已发布计划、部门计划、讲师计划与评审', () => {
+  const groups = menu('MANAGER','INSTRUCTOR')
+  function section(path, query = {}, scope = groups) {
+    const route = {path, query}
+    return activeSection(topNavigation(scope), currentFunction(scope,route),route)
+  }
+  assert.equal(section('/'), '学院首页')
+  assert.equal(section('/course-missing'), undefined)
+  assert.equal(section('/intro/5'), '课程中心')
+  assert.equal(section('/courses/5'), '课程中心')
+  assert.equal(section('/study', {tab:'notes'}), '我的学习')
+  assert.equal(section('/results', {tab:'certificates'}), '我的学习')
+  assert.equal(section('/attempt/12', {from:'results'}), '我的学习')
+  assert.equal(section('/attempt/12'), '考试中心')
+  assert.equal(section('/plans'), '培训计划')
+  assert.equal(section('/teaching/plans',{plan:'3'}), '授课工作')
+  assert.equal(section('/teaching/plans',{scope:'department',plan:'4'}), '部门管理')
+  assert.equal(section('/manage/plans',{},menu('ADMIN')), '培训管理')
+  assert.equal(section('/manage/categories',{},menu('ADMIN')), '课程管理')
+  assert.equal(section('/faculty'), '师资中心')
+  assert.equal(section('/faculty',{tab:'teacher'},menu('ADMIN')), '培训管理')
 })
