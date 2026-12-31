@@ -316,3 +316,65 @@ test('修改稿可直接加入无主题课件，沿用文件标题，已加入�
   call(url + '/submit-review','POST',{change_note:'补充班前检查培训材料'})
   assert.equal(read(id).course.status, 'PENDING')
 })
+
+test('分批追加同名附件时按文件编号保留两份，送审和发布均不覆盖已有讲义', () => {
+  const { call, edit, read, submit, review } = fixture()
+  const original = read(1, 7)
+  const { id } = edit()
+  const title = original.materials[0].title
+  const ids = ['upload-1', 'upload-2']
+  for (const assetId of ids) {
+    call('/files', 'POST', { id: assetId, name: '讲义.pdf', content_type: 'application/pdf', size_bytes: 80 })
+    call('/courses/' + id + '/material-batches', 'POST', {
+      supplement: false, items: [{ title, assetId, required: false }],
+    })
+  }
+  const check = detail => {
+    assert.equal(detail.materials[0].content, original.materials[0].content)
+    const added = detail.materials.slice(original.materials.length)
+    assert.deepEqual(added.map(m => m.asset_id), ids)
+    assert.ok(added.every(m => m.title === title && m.file_name === '讲义.pdf'))
+    assert.notEqual(added[0].id, added[1].id)
+  }
+  check(read(id))
+  submit(id)
+  check(read(id, 1))
+  assert.deepEqual(read(1, 7), original)
+  review(id)
+  check(read(1, 7))
+})
+
+test('追加必修和选看视频后仅新增必修章节计入进度，原章节记录和历史版保持不变', () => {
+  const { demo, call, edit, submit, review, read, file } = fixture()
+  const original = read(1, 7)
+  const progress = () => call('/courses/1/progress', 'GET', {}, 7)
+  const before = progress()
+  const { id } = edit()
+  const title = original.lessons[0].title
+  const required = file('实操.mp4'), optional = file('拓展.mp4')
+  call('/courses/' + id + '/material-batches', 'POST', {
+    supplement: false, items: [
+      { title, assetId: required, required: true, seconds: 40 },
+      { title: '拓展', assetId: optional, required: false },
+    ],
+  })
+  submit(id)
+  review(id)
+  const current = read(1, 7)
+  const after = progress()
+  assert.equal(after.length, before.length + 1)
+  const progressFields = l => [l.id, l.video_asset_id, l.effective_seconds, l.covered_seconds, l.completed]
+  assert.deepEqual(after.slice(0, before.length).map(progressFields), before.map(progressFields))
+  assert.equal(after.at(-1).video_asset_id, required)
+  assert.equal(after.at(-1).sort_order, before.length + 1)
+  assert.equal(after.at(-1).effective_seconds, 0)
+  assert.equal(after.at(-1).completed, 0)
+  const extra = current.materials.at(-1)
+  assert.equal(extra.asset_id, optional)
+  assert.equal(extra.material_type, 'VIDEO')
+  assert.equal(extra.required, false)
+  const archived = demo.read().courses.find(c => c.replaced_by === 1 && c.status === 'ARCHIVED')
+  const old = read(archived.id, 1)
+  assert.deepEqual(old.lessons.map(l => l.video_asset_id), original.lessons.map(l => l.video_asset_id))
+  assert.deepEqual(old.materials.map(m => m.asset_id), original.materials.map(m => m.asset_id))
+})

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { api, demo, perform, session, toast, ui } from '../lib/api.js'
 import { categories } from '../lib/categories.js'
@@ -20,11 +20,31 @@ const path = '/courses/' + props.course.id
 const categoryList = [...new Set([...categories(demo.read()), props.course.category])]
 const original = ref(null), detail = ref(null), info = ref({})
 const batch = ref(null), editing = ref(''), addition = ref(null)
+const appendKind = ref(''), uploader = ref(null), resources = ref(null)
+const groups = [
+  { kind: 'materials', title: '课程资料', action: '新增资料' },
+  { kind: 'lessons', title: '视频章节', action: '新增视频' },
+]
 const reviewing = ref(false), note = ref(props.course.change_note || '')
 let leaving = false
 
 async function refresh() {
   detail.value = await api(path)
+}
+async function showAdded() {
+  const before = detail.value
+  appendKind.value = ''
+  await refresh()
+  await nextTick()
+  // Optional videos go into materials. Find the first new row in either list.
+  for (const { kind } of groups) {
+    const index = before[kind].length
+    if (detail.value[kind].length > index) {
+      resources.value?.querySelectorAll('[data-list="' + kind + '"] article')[index]
+        ?.scrollIntoView({ block: 'nearest' })
+      break
+    }
+  }
 }
 const { loading, error, reload } = useLoad(async () => {
   original.value = await api('/courses/' + props.course.revises)
@@ -56,7 +76,7 @@ async function saveAddition() {
   await perform(async () => {
     await api(path + '/materials', 'POST', addition.value)
     addition.value = null
-    await refresh()
+    await showAdded()
   }, '已加入修改稿')
 }
 
@@ -98,7 +118,7 @@ async function submit() {
 
 async function leaveEditor() {
   if (leaving || !detail.value || props.course.owner_id !== session.demoId) return
-  const unsaved = pending.value || editing.value || addition.value || metadataChanged.value ||
+  const unsaved = pending.value || uploader.value?.pending || editing.value || addition.value || metadataChanged.value ||
     note.value !== (detail.value.course.change_note || '')
   if (unsaved && !window.confirm('还有未保存的内容。离开会丢失这些修改，已加入修改稿的文件仍会保留。确认离开？'))
     return false
@@ -128,7 +148,7 @@ onBeforeRouteUpdate(leaveEditor)
       </header>
       <div v-if="course.review_note" class="notice gold previous">上次审核意见　{{ course.review_note }}</div>
       <div class="revision-grid">
-        <div class="panel resources">
+        <div ref="resources" class="panel resources">
           <div class="resource-head">
             <h2>课程资料与视频</h2>
             <div class="btn-row">
@@ -140,12 +160,17 @@ onBeforeRouteUpdate(leaveEditor)
               </button>
             </div>
           </div>
-          <CourseBatch ref="batch" :course-id="course.id" revision :disabled="!!editing" @saved="refresh"/>
-          <div v-for="kind in ['materials','lessons']" :key="kind" class="block">
-            <h3>{{ kind === 'materials' ? '课程资料' : '视频章节' }}<span>{{ detail[kind].length }}</span></h3>
+          <CourseBatch ref="batch" :course-id="course.id" revision :disabled="!!editing" @saved="showAdded"/>
+          <div v-for="{kind, title, action} in groups" :key="kind" class="block" :data-list="kind">
+            <div class="list-head">
+              <h3>{{ title }}<span>{{ detail[kind].length }}</span></h3>
+              <button type="button" class="btn small" :disabled="!!editing || !!ui.busy" @click="appendKind=kind">
+                <Icon name="plus" :size="16"/>{{ action }}
+              </button>
+            </div>
             <DraftContents :detail="detail" :kind="kind" :disabled="!!editing && editing !== kind"
               @editing="editing = $event ? kind : ''" @saved="refresh"/>
-            <p v-if="!detail[kind].length" class="caption">{{ kind === 'materials' ? '暂无资料，可在上方添加文档、文字或链接。' : '暂无章节，上传视频并勾选必修即可添加。' }}</p>
+            <p v-if="!detail[kind].length" class="caption">{{ kind === 'materials' ? '暂无资料，点击“新增资料”上传文档。' : '暂无章节，点击“新增视频”上传必修视频。' }}</p>
           </div>
           <p class="local-tip">演示文件仅在本次打开的页面内可用。请直接切换身份完成审核，刷新后需重新上传。</p>
         </div>
@@ -170,6 +195,10 @@ onBeforeRouteUpdate(leaveEditor)
           <div class="hint" role="status">{{ hint || '下一步核对改动并填写修改说明。' }}</div>
         </aside>
       </div>
+      <Modal v-if="appendKind" :title="appendKind === 'lessons' ? '新增视频' : '新增资料'" wide @close="appendKind=''">
+        <CourseBatch ref="uploader" :course-id="course.id" revision :append-kind="appendKind"
+          @saved="showAdded" @cancel="appendKind=''"/>
+      </Modal>
       <Modal v-if="addition" :title="addition.materialType === 'TEXT' ? '添加文字资料' : '添加网页链接'" @close="addition=null">
         <form @submit.prevent="saveAddition">
           <label class="field"><span>资料名称</span><input v-model.trim="addition.title" required maxlength="200"></label>
@@ -215,6 +244,9 @@ h2,h3{margin:0;font-size:17px;font-weight:600}
 .resource-head{justify-content:space-between}
 .resource-head .btn-row{gap:16px}
 .block{margin-top:22px}
+.list-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.list-head .btn{font-size:13px;font-weight:600;min-height:34px;padding:7px 13px;gap:5px}
+.block :deep(article){scroll-margin-block:105px 20px}
 h3{font-size:14px;gap:8px}
 h3 span{padding:2px 7px}
 .resources :deep(.draft-contents){margin:3px 0 0}

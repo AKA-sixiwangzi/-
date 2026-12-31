@@ -4,8 +4,17 @@ import Icon from './Icon.vue'
 import { api, perform, ui, upload } from '../lib/api.js'
 import { fileFormat, allowedFiles } from '../lib/demo-material-batches.js'
 
-const props = defineProps({ courseId: Number, supplement: Boolean, revision: Boolean, disabled: Boolean })
-const emit = defineEmits(['saved'])
+const props = defineProps({
+  courseId: Number, supplement: Boolean, revision: Boolean, disabled: Boolean,
+  appendKind: { type: String, validator: value => ['materials', 'lessons'].includes(value) },
+})
+const emit = defineEmits(['saved', 'cancel'])
+const addingVideos = computed(() => props.appendKind === 'lessons')
+const uploadLabel = computed(() => addingVideos.value ? '视频' : '资料')
+const accepts = type => !props.appendKind || (type === 'VIDEO') === addingVideos.value
+const accept = computed(() => allowedFiles.split(',').filter(ext => accepts(fileFormat(ext)[0])).join(','))
+const formats = computed(() => !props.appendKind ? 'MP4、WebM、Word、Excel、PPT、PDF、TXT'
+  : addingVideos.value ? 'MP4、WebM' : 'Word、Excel、PPT、PDF、TXT')
 const topic = ref(''), files = ref([]), hovering = ref(false)
 let sequence = 0
 const pending = computed(() => files.value.length)
@@ -29,6 +38,11 @@ async function prepare(entry) {
   if (!entry.type || !entry.file.size) {
     entry.error = !entry.type ? '格式暂不支持，请移除' : '文件为空，请移除'
     entry.status = '无效'
+    return
+  }
+  if (!accepts(entry.type)) {
+    entry.error = '请移除此文件，改用“新增' + (addingVideos.value ? '资料' : '视频') + '”'
+    entry.status = '格式不符'
     return
   }
   try {
@@ -68,15 +82,23 @@ async function addToDraft() {
 defineExpose({ pending, ready, addToDraft })
 async function save() {
   if (!ready.value || ui.busy || props.disabled) return
+  const count = pending.value
+  const message = props.appendKind ? '已新增 ' + count + (addingVideos.value ? ' 个视频' : ' 份资料') + '，原有内容已保留'
+    : props.supplement ? '已送组织发展部审核，原学习进度不变'
+    : props.revision ? '已加入修改稿，可在下方调整' : '课件已加入草稿，可继续添加或提交课程审核'
   await perform(async () => {
     await addToDraft()
     emit('saved')
-  }, props.supplement ? '已送组织发展部审核，原学习进度不变' : props.revision ? '已加入修改稿，可在下方调整' : '课件已加入草稿，可继续添加或提交课程审核')
+  }, message)
 }
 </script>
 <template>
   <form @submit.prevent="save" :class="{revision}">
-    <p v-if="supplement" class="notice">
+    <p v-if="appendKind" class="append-tip">
+      可一次选择多个文件，原有资料和视频都会保留。
+      {{ addingVideos ? '必修视频会追加到章节末尾，选看视频会加入课程资料。' : '勾选必读后，该资料会计入完课要求。' }}
+    </p>
+    <p v-else-if="supplement" class="notice">
       已发布课程只能追加选看资料。组织发展部审核通过后，所有获授权的学员可在课程资料中查看，原成绩和进度保持不变。
     </p>
     <p v-else-if="!revision" class="notice">每个必修视频单独计入章节，默认有效时长和覆盖率均须达到 95%。选看视频归入课程资料。</p>
@@ -84,15 +106,17 @@ async function save() {
     <label class="upload-zone batch-drop" :class="{hovering: hovering && !disabled, disabled}"
       @dragover.prevent="hovering=true" @dragleave="hovering=false" @drop.prevent="append($event.dataTransfer.files)">
       <Icon name="upload" :size="24"/>
-      <strong>{{ revision ? '点击上传或拖入新资料、视频' : '拖入多个视频或文档，或点击选择' }}</strong>
-      <p>MP4、WebM、Word、Excel、PPT、PDF、TXT</p>
-      <input aria-label="批量选择课件" type="file" multiple :disabled="!!ui.busy || disabled" :accept="allowedFiles" @change="append($event.target.files); $event.target.value = ''">
+      <strong v-if="appendKind">点击选择{{ uploadLabel }}或拖入文件</strong>
+      <strong v-else>{{ revision ? '批量新增 · 点击选择或拖入资料和视频' : '拖入多个视频或文档，或点击选择' }}</strong>
+      <p>{{ formats }}</p>
+      <input :aria-label="appendKind ? '选择新增' + uploadLabel : '批量选择课件'" type="file" multiple
+        :disabled="!!ui.busy || disabled" :accept="accept" @change="append($event.target.files); $event.target.value = ''">
     </label>
     <label v-if="revision && files.length" class="field">
       <span>所属主题（选填）</span>
       <input v-model.trim="topic" maxlength="60" placeholder="可给这批文件添加同一主题">
     </label>
-    <p v-if="revision && files.length" class="queue-note">必修视频计入章节，必读文档计入完课要求。保存或送审时会自动加入已就绪的文件。</p>
+    <p v-if="revision && files.length && !appendKind" class="queue-note">必修视频计入章节，必读文档计入完课要求。保存或送审时会自动加入已就绪的文件。</p>
     <p v-if="!revision" class="notice gold">演示文件只在本次打开的页面内可用。请直接切换身份完成审核，刷新后需重新选择文件。</p>
     <div v-for="(entry,i) in files" :key="entry.key" class="batch-entry">
       <div class="batch-head">
@@ -109,9 +133,10 @@ async function save() {
         <label v-if="!supplement"><input type="checkbox" v-model="entry.required"> {{ entry.type === 'VIDEO' ? '必修' : '必读' }}</label>
       </div>
     </div>
-    <footer v-if="!revision || pending" class="form-actions">
-      <span class="caption">共 {{files.length}} 份课件</span>
-      <button class="btn" :disabled="!ready || disabled || ui.busy > 0">{{supplement ? '提交补充审核' : revision ? '加入修改稿' : '批量加入课程'}}</button>
+    <footer v-if="!revision || pending || appendKind" class="form-actions">
+      <span class="caption">已选 {{files.length}} 个文件</span>
+      <button v-if="appendKind" type="button" class="btn white" :disabled="!!ui.busy" @click="emit('cancel')">取消</button>
+      <button class="btn" :disabled="!ready || disabled || ui.busy > 0">{{appendKind ? '确认新增' : supplement ? '提交补充审核' : revision ? '加入修改稿' : '批量加入课程'}}</button>
     </footer>
   </form>
 </template>
@@ -133,4 +158,6 @@ async function save() {
 .disabled{opacity:.55}
 .revision .form-actions{margin:0;padding:14px 0 0;border:none;flex-wrap:wrap}
 .queue-note{font-size:12px;line-height:1.7;color:#536b88;margin:10px 0}
+.append-tip{font-size:13px;color:#405b78;line-height:1.7}
+.revision .form-actions .caption{margin-right:auto}
 </style>

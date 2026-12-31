@@ -114,6 +114,7 @@ function save() {
         <Icon :name="lesson || row.material_type === 'VIDEO' ? 'video' : 'file'" :size="18"/>
         <div class="info">
           <strong>{{ lesson ? row.sort_order + '. ' : '' }}{{ row.title }}</strong>
+          <span v-if="revision && row.source_item_id == null" class="added">新增</span>
           <small v-if="lesson">{{ row.file_name ? row.file_name + ' · ' : '' }}{{ row.duration_seconds }} 秒　覆盖率 {{ Math.round(row.coverage_threshold * 100) }}%　有效时长 {{ Math.round(row.time_threshold * 100) }}%</small>
           <small v-else>{{ formats[row.material_type]?.[0] }} · {{ row.required ? '必读' : '选读' }} {{ row.file_name }}</small>
         </div>
@@ -202,6 +203,7 @@ function save() {
 .quick:hover,.quick.hovering{border-color:var(--blue);background:#fff7d6}
 .quick.disabled{opacity:.45;pointer-events:none}
 .info{min-width:0;flex:1;overflow-wrap:anywhere}
+.added{display:inline-block;background:#e2f6ed;color:#096545;border-radius:4px;padding:2px 6px;margin-left:7px;font-size:11px;font-weight:600}
 small{display:block;overflow-wrap:anywhere;font-size:12px;line-height:1.6;color:#5a728c;margin-top:4px}
 .edit{border:1px solid #d8e6f9;background:#f7faff;padding:16px;border-radius:10px;margin:6px 0 12px}
 .file{position:relative;justify-content:center;padding:12px;font-size:13px;border:1px dashed #afc7ed;border-radius:8px;cursor:pointer;background:#fff}
