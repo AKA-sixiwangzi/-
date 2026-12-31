@@ -96,6 +96,8 @@ test('顶栏按子页面和角色定位，区分已发布计划、部门计划�
   }
   assert.equal(section('/'), '学院首页')
   assert.equal(section('/course-missing'), undefined)
+  assert.equal(section('/creation',{edit:'12',from:'teaching'}), '授课工作')
+  assert.equal(section('/creation',{edit:'12',from:'creation'}), '课程中心')
   assert.equal(section('/intro/5'), '课程中心')
   assert.equal(section('/courses/5'), '课程中心')
   assert.equal(section('/study', {tab:'notes'}), '我的学习')

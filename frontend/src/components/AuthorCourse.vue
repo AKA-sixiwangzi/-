@@ -43,12 +43,12 @@ const {loading,error,reload} = useLoad(async () => {
       </div>
       <div v-if="draft" class="notice revision">
         <div>修改稿 V{{ revision(draft) }}　<Status :value="draft.status"/>　{{ draft.title }}
-          <p>{{ draft.status==='REJECTED' ? '退回意见　'+draft.review_note : draft.change_note }}</p>
+          <p>{{ draft.status==='REJECTED' ? '退回意见　'+draft.review_note : draft.change_note || '可继续上传或调整课程内容' }}</p>
         </div>
         <RouterLink class="text-link" :to="{path:route.path, query:{detail:draft.id}}">查看修改稿详情</RouterLink>
       </div>
       <div v-if="original" class="notice revision">
-        <div>修改说明　{{ course.change_note }}<p>组织发展部审核通过前，学员仍看到 V{{ revision(original) }}。</p></div>
+        <div>{{ course.change_note ? '修改说明　' + course.change_note : '修改稿 · 可继续上传或调整课程内容' }}<p>组织发展部审核通过前，学员仍看到 V{{ revision(original) }}。</p></div>
         <RouterLink class="text-link" :to="{path:route.path, query:{detail:original.id}}">查看已发布版本</RouterLink>
       </div>
       <div class="info-grid">

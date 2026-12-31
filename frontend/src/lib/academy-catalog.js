@@ -100,7 +100,34 @@ export function blockers(s, id) {
   if (s.learningRequests?.some((r) => r.status === 'PENDING' && r.course_ids?.includes(id))) items.push('待审加课')
   return items
 }
-export function newRevision(s, actorId, id, text) {
+// Only compare learner-visible content. Draft ids, review notes and the
+// learner's own reading acknowledgements do not constitute a revision.
+export function hasCourseChanges(original, draft) {
+  if (!original || !draft) return false
+  if (['title', 'category', 'description'].some(key =>
+    (original.course[key] || '').trim() !== (draft.course[key] || '').trim())) return true
+
+  const different = (before, after, values) => before.length !== after.length ||
+    before.some((item, index) => {
+      const updated = values(after[index])
+      return values(item).some((value, i) => value !== updated[i])
+    })
+  if (different(original.lessons, draft.lessons, lesson => [
+    lesson.title, lesson.sort_order, lesson.duration_seconds, lesson.video_asset_id,
+    lesson.coverage_threshold, lesson.time_threshold,
+  ])) return true
+
+  // A supplement approved since editing started is retained on publication.
+  const base = draft.course.base_material_ids
+  const ids = base && new Set(base)
+  const materials = ids ? original.materials.filter(m => ids.has(m.id)) : original.materials
+  return different(materials, draft.materials, item => [
+    item.title, item.material_type || 'TEXT', item.asset_id ?? item.assetId ?? null,
+    item.external_url || '', item.content || '', !!item.required,
+  ])
+}
+
+export function newRevision(s, actorId, id, text = '') {
   const actor = member(s, actorId)
   const original = s.courses.find((c) => c.id === id)
   requireValue(original?.status === 'PUBLISHED', '仅能修订当前发布版')
@@ -108,11 +135,13 @@ export function newRevision(s, actorId, id, text) {
   requireValue(ownerEdit || actor.roles.includes('ADMIN'), '仅创建人可修改自己的课程')
   member(s, original.owner_id)
   requireValue(!s.courses.some((c) => c.revises === id && c.status !== 'ARCHIVED'), '已有修订稿，请勿重复创建')
-  requireValue(typeof text === 'string' && text.trim() && text.length <= 500, '请填写修改说明（1至500字）')
+  requireValue(typeof text === 'string' && text.length <= 500, '修改说明最多500字')
+  if (!ownerEdit) requireValue(text.trim(), '请填写修改说明（1至500字）')
   const draft = { ...original, id: next(s.courses), family_id: family(original), revises: id,
     revision: revision(original) + 1, change_note: text.trim(), review_note: null,
     revision_actor: actorId, owner_edit: ownerEdit, status: 'DRAFT' }
   delete draft.published_at
+  if (ownerEdit && !draft.change_note) draft.discardable = true
   if (ownerEdit) draft.base_material_ids = s.materials.filter(m => m.course_id === id).map(m => m.id)
   s.courses.push(draft)
   for (const records of [s.materials, s.lessons]) {

@@ -7,6 +7,7 @@ import { api, upload, perform, ui, loadMe, session } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
 import AuthorCourse from '../components/AuthorCourse.vue'
 import DraftContents from '../components/DraftContents.vue'
+import CourseRevision from '../components/CourseRevision.vue'
 import EditCourse from '../components/EditCourse.vue'
 import { revision, revisionFor } from '../lib/academy-catalog.js'
 import CourseBatch from '../components/CourseBatch.vue'
@@ -40,6 +41,8 @@ const rows = ref([]),
   materialUploadName = ref(''),
   uploadName = ref(''),
   step = ref('info')
+const editingRevision = computed(() => local && rows.value.find(c =>
+  c.id === Number(route.query.edit) && c.owner_edit && ['DRAFT', 'REJECTED'].includes(c.status)))
 const canSubmit = computed(
   () =>
     !!detail.value?.lessons.length ||
@@ -83,7 +86,7 @@ const { loading, error, reload } = useLoad(async () => {
   if (!linked && route.query.edit) {
     linked = true
     const target = rows.value.find(c => c.id === Number(route.query.edit) && ['DRAFT','REJECTED'].includes(c.status))
-    if (target) await open(target)
+    if (target && !target.owner_edit) await open(target)
   }
 })
 async function open(c) {
@@ -91,7 +94,7 @@ async function open(c) {
   selected.value = c || null
   step.value = 'info'
   form.value = c
-    ? { title: c.title, category: c.category, description: c.description, ...(c.owner_edit ? {change_note:c.change_note} : {}) }
+    ? { title: c.title, category: c.category, description: c.description }
     : { title: '', category: '经验分享', description: '' }
   detail.value = c ? await api('/courses/' + c.id) : null
   material.value = newMaterial()
@@ -244,6 +247,8 @@ async function submit(c) {
 </script>
 <template>
   <AuthorCourse v-if="showDetails"/>
+  <CourseRevision v-else-if="editingRevision" :course="editingRevision"/>
+  <LoadState v-else-if="local && route.query.edit && (loading || error)" :loading="loading" :error="error" @retry="reload"/>
   <template v-else>
   <div class="page-heading">
     <div>
@@ -278,7 +283,7 @@ async function submit(c) {
           <tr v-for="c in rows" :key="c.id">
             <td>
               <strong>{{ c.title }}{{ local ? " · V" + revision(c) : "" }}</strong>
-              <p class="caption" v-if="c.revises && ['DRAFT','PENDING','REJECTED'].includes(c.status)">修改稿 · {{ c.change_note }}</p>
+              <p class="caption" v-if="c.revises && ['DRAFT','PENDING','REJECTED'].includes(c.status)">修改稿{{ c.change_note ? " · " + c.change_note : "" }}</p>
               <p v-if="c.review_note" class="caption">审核说明：{{ c.review_note }}</p>
             </td>
             <td>{{ c.category }}</td>
@@ -287,7 +292,8 @@ async function submit(c) {
               <div class="actions">
                 <RouterLink v-if="local && c.status!=='ARCHIVED'" class="text-link" :to="{path:'/creation', query:{detail:c.id}}">课程详情</RouterLink>
                 <EditCourse v-if="local && c.status==='PUBLISHED'" :course="c" :courses="rows" from="creation"/>
-                <template v-if="['DRAFT', 'REJECTED'].includes(c.status)"
+                <EditCourse v-if="c.owner_edit && ['DRAFT','REJECTED'].includes(c.status)" :course="c" :courses="rows" from="creation"/>
+                <template v-else-if="['DRAFT', 'REJECTED'].includes(c.status)"
                   ><button class="text-link" @click="perform(() => open(c))">编辑内容</button
                   ><button class="text-link" :disabled="ui.busy > 0" @click="submit(c)">
                     提交审核
@@ -378,10 +384,6 @@ async function submit(c) {
             maxlength="3000"
             placeholder="适合谁学习？学完能解决什么问题？"
           />
-        </label>
-        <label v-if="selected?.owner_edit" class="field span-2">
-          <span>修改说明</span>
-          <textarea v-model="form.change_note" required maxlength="500" rows="2" placeholder="向审核人说明修改内容"></textarea>
         </label>
       </div>
       <footer class="form-actions">

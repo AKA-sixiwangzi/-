@@ -1,4 +1,5 @@
 import { batchRequest, validAssetType, fileFormat } from './demo-material-batches.js'
+import { hasCourseChanges } from './academy-catalog.js'
 // Local demonstration rules. Formal credentials, file inspection and authorization live in SSM.
 export function createDemoContent(context) {
   const {
@@ -23,10 +24,12 @@ export function createDemoContent(context) {
     globalThis.crypto.getRandomValues(bytes)
     return bytes
   }
-  const editable = (id) => {
+  const beginEdit = (id) => {
     const row = course(id)
     if (row.owner_id !== me.id) fail('只有课程创建人可以编辑和提交审核', 403)
     if (!['DRAFT', 'REJECTED'].includes(row.status)) fail('仅草稿或驳回课程可编辑', 409)
+    // Only a newly opened, untouched copy can be discarded when leaving.
+    delete row.discardable
     return row
   }
   const materialView = (row, userId = me.id) => {
@@ -47,6 +50,16 @@ export function createDemoContent(context) {
   }
   const materialsFor = (id, userId = me.id) =>
     s.materials.filter((row) => row.course_id === id).map((row) => materialView(row, userId))
+  const courseDetail = row => {
+    const lessons = s.lessons.filter(l => l.course_id === row.id)
+    return {
+      course: row,
+      lessons: row.owner_edit ? lessons.map(l => ({
+        ...l, file_name: s.files.find(f => f.id === l.video_asset_id)?.name || null,
+      })) : lessons,
+      materials: materialsFor(row.id),
+    }
+  }
   const status = (id, userId = me.id, update = false) => {
     const videos = progress(userId, id)
     const materials = materialsFor(id, userId)
@@ -139,7 +152,7 @@ export function createDemoContent(context) {
   // Copy only editable fields. Never accept an item id, source id or course
   // association from the request. Assets can still belong to an earlier edition.
   function editItem(courseId, kind, itemId, method, body) {
-    editable(courseId)
+    beginEdit(courseId)
     const rows = s[kind], lesson = kind === 'lessons'
     const row = rows.find(r => r.id === itemId && r.course_id === courseId)
     if (!row) fail('当前草稿中找不到该条目，请刷新后重试', 404)
@@ -275,7 +288,7 @@ export function createDemoContent(context) {
     }
     if ((match = path.match(/^\/courses\/(\d+)\/materials$/)) && method === 'POST') {
       const id = Number(match[1])
-      editable(id)
+      beginEdit(id)
       const asset = body.assetId ? s.files.find((row) => row.id === body.assetId) : null
       const inferred = asset && fileFormat(asset.name)[0]
       const row = {
@@ -292,11 +305,37 @@ export function createDemoContent(context) {
       s.materials.push(row)
       return handled(materialView(row))
     }
+    if ((match = path.match(/^\/courses\/(\d+)\/discard-empty-revision$/)) && method === 'POST') {
+      const id = Number(match[1])
+      const draft = course(id)
+      if (draft.owner_id !== me.id) fail('只有课程创建人可以清理空白修改稿', 403)
+      if (draft.status !== 'DRAFT' || !draft.owner_edit || !draft.discardable ||
+          draft.revision_actor !== me.id || draft.change_note || draft.review_note ||
+          s.reviews.some(review => review.course_id === id))
+        fail('只能清理刚打开且尚未保存的空白修改稿', 409)
+      const original = course(draft.revises)
+      if (original.status !== 'PUBLISHED' || original.owner_id !== me.id ||
+          hasCourseChanges(courseDetail(original), courseDetail(draft)))
+        fail('课程内容已发生变化，已保留修改稿', 409)
+      s.lessons = s.lessons.filter(item => item.course_id !== id)
+      s.materials = s.materials.filter(item => item.course_id !== id)
+      s.courses = s.courses.filter(item => item.id !== id)
+      log('REVISION_DISCARD_EMPTY', id, original.title)
+      return handled()
+    }
     if ((match = path.match(/^\/courses\/(\d+)\/submit-review$/)) && method === 'POST') {
       const id = Number(match[1])
-      const row = editable(id)
-      if (row.revises && (typeof row.change_note !== 'string' || !row.change_note.trim()))
-        fail('请先填写修改原因再提交审核', 400)
+      const row = beginEdit(id)
+      if (row.owner_edit) {
+        if (!hasCourseChanges(courseDetail(course(row.revises)), courseDetail(row)))
+          fail('请先修改课程资料、视频章节或基本信息，再提交审核', 400)
+        if (body.change_note !== undefined) row.change_note = body.change_note
+      }
+      if (row.revises) {
+        if (typeof row.change_note !== 'string' || !row.change_note.trim() || row.change_note.length > 500)
+          fail('提交审核前请填写修改说明（1至500字）', 400)
+        row.change_note = row.change_note.trim()
+      }
       const videos = s.lessons.filter((lesson) => lesson.course_id === id)
       const materials = s.materials.filter((material) => material.course_id === id)
       if (!videos.length && !materials.some(m => m.required))
@@ -396,5 +435,5 @@ export function createDemoContent(context) {
     }
     return { handled: false }
   }
-  return { dispatch, status, materialsFor }
+  return { dispatch, status, materialsFor, courseDetail }
 }

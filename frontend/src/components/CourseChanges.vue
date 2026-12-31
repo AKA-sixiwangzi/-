@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { revision } from '../lib/academy-catalog.js'
 import { demo } from '../lib/api.js'
 
-const props = defineProps({ original: Object, draft: Object })
+const props = defineProps({ original: Object, draft: Object, author: Boolean })
 const files = new Map(demo.read().files.map(file => [file.id, file.name]))
 const retained = computed(() => {
   const base = props.draft.course.base_material_ids
@@ -65,7 +65,7 @@ const changes = computed(() => {
 <template>
   <section class="comparison">
     <h3>本次修订 <small>V{{ revision(original.course) }} → V{{ revision(draft.course) }}</small></h3>
-    <p class="reason"><b>修改说明</b>{{ draft.course.change_note || '未填写' }}</p>
+    <p v-if="!author" class="reason"><b>修改说明</b>{{ draft.course.change_note || '未填写' }}</p>
     <p v-if="retained.length" class="caption">另行审核通过的补充资料将保留，包括{{ retained.map(m => '《' + m.title + '》').join('、') }}。</p>
     <p v-if="!changes.length" class="caption">课程信息、视频和资料未见变化，请向作者确认修订内容。</p>
     <div v-for="(row, index) in changes" :key="index" class="change">

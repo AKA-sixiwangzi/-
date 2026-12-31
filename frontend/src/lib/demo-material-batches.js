@@ -33,7 +33,7 @@ export function batchRequest(ctx, path, method, body) {
   }
   const addMaterial = (courseId, topic, item, required) => {
     s.materials.push({
-      id: next(s.materials), course_id: courseId, title: topic + ' · ' + item.title,
+      id: next(s.materials), course_id: courseId, title: topic ? topic + ' · ' + item.title : item.title,
       topic, content: '', asset_id: item.asset_id, material_type: item.type, required,
     })
   }
@@ -51,8 +51,8 @@ export function batchRequest(ctx, path, method, body) {
     const supplement = c.status === 'PUBLISHED'
     if (supplement !== body.supplement || !['DRAFT', 'REJECTED', 'PUBLISHED'].includes(c.status))
       fail('课程状态已变更，请刷新后重试', 409)
-    const topic = typeof body.topic === 'string' && body.topic.trim()
-    if (!topic || topic.length > 60) fail('请填写主题，最多 60 字', 400)
+    const topic = typeof body.topic === 'string' ? body.topic.trim() : ''
+    if ((!topic && !c.owner_edit) || topic.length > 60) fail('请填写主题，最多 60 字', 400)
     if (!Array.isArray(body.items) || !body.items.length) fail('请至少选择一个文件', 400)
     const seen = new Set()
     const items = body.items.map(input => {
@@ -84,12 +84,13 @@ export function batchRequest(ctx, path, method, body) {
     for (const item of items) {
       if (item.type === 'VIDEO' && item.required) {
         s.lessons.push({
-          id: next(s.lessons), course_id: c.id, topic, title: topic + ' · ' + item.title,
+          id: next(s.lessons), course_id: c.id, topic, title: topic ? topic + ' · ' + item.title : item.title,
           sort_order: ++order, duration_seconds: item.seconds, video_asset_id: item.asset_id,
           coverage_threshold: 0.95, time_threshold: 0.95,
         })
       } else addMaterial(c.id, topic, item, item.required)
     }
+    delete c.discardable
     log('COURSE_BATCH', c.id, topic)
     return { count: items.length }
   }

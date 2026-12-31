@@ -116,6 +116,8 @@ export function findFunctions(groups, query) {
 // A page can have several menu entries distinguished by a tab or scope.
 export function currentFunction(groups, route) {
   const entries = groups.flatMap(group => group.items)
+  if (route.path === '/creation' && route.query?.edit && route.query.from === 'teaching' &&
+      entries.some(entry => entry.to === '/teaching')) return '/teaching'
   const base = entries.find(entry => entry.to === route.path)
   const precise = entries.find(entry => {
     const [path, query] = entry.to.split('?')

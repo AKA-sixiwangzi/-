@@ -582,10 +582,11 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
         ownCourse(id)
         if (!['DRAFT', 'REJECTED'].includes(c.status)) fail('当前版本不可直接编辑，请在已发布课程上选择修改课程')
         if (c.owner_edit && body.change_note !== undefined) {
-          if (typeof body.change_note !== 'string' || !body.change_note.trim() || body.change_note.length > 500)
-            fail('请填写修改说明（1至500字）', 400)
+          if (typeof body.change_note !== 'string' || body.change_note.length > 500)
+            fail('修改说明最多500字', 400)
           c.change_note = body.change_note.trim()
         }
+        delete c.discardable
         Object.assign(c, courseInfo(body, c), { status: 'DRAFT' })
         log('COURSE_DRAFT_UPDATE', id, c.title)
         result = c
@@ -593,15 +594,12 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
         if (c.status==='ARCHIVED' && !isAdmin) fail('课程已归档',403)
         if (!isAdmin && c.owner_id !== me.id && !canStudy(s, me.id, c))
           fail('课程未分配或尚未发布', 403)
-        result = {
-          course: c,
-          lessons: s.lessons.filter((l) => l.course_id === id),
-          materials: content.materialsFor(id),
-        }
+        result = content.courseDetail(c)
       }
     } else if (/^\/courses\/\d+\/lessons$/.test(path)) {
       const c = ownCourse(id)
       if (!['DRAFT', 'REJECTED'].includes(c.status)) fail('仅草稿可编辑')
+      delete c.discardable
       result = {
         id: next(s.lessons),
         course_id: id,

@@ -4,17 +4,20 @@ import Icon from './Icon.vue'
 import { api, perform, ui, upload } from '../lib/api.js'
 import { fileFormat, allowedFiles } from '../lib/demo-material-batches.js'
 
-const props = defineProps({ courseId: Number, supplement: Boolean })
+const props = defineProps({ courseId: Number, supplement: Boolean, revision: Boolean, disabled: Boolean })
 const emit = defineEmits(['saved'])
 const topic = ref(''), files = ref([]), hovering = ref(false)
 let sequence = 0
-const ready = computed(() => files.value.length && files.value.every(f => f.status === '已就绪'))
+const pending = computed(() => files.value.length)
+const ready = computed(() => pending.value > 0 && files.value.every(f =>
+  f.status === '已就绪' && f.title.trim() &&
+  (f.type !== 'VIDEO' || !f.required || (Number.isInteger(f.seconds) && f.seconds > 0 && f.seconds <= 86400))))
 function measure(file, entry) {
   const video = document.createElement('video')
   const url = URL.createObjectURL(file)
   video.preload = 'metadata'
   video.onloadedmetadata = () => {
-    if (!entry.seconds && Number.isFinite(video.duration)) entry.seconds = Math.ceil(video.duration)
+    if (!entry.seconds && video.duration > 0 && Number.isFinite(video.duration)) entry.seconds = Math.ceil(video.duration)
     URL.revokeObjectURL(url)
   }
   video.onerror = () => URL.revokeObjectURL(url)
@@ -40,7 +43,7 @@ async function prepare(entry) {
 }
 function append(batch) {
   hovering.value = false
-  if (ui.busy) return
+  if (ui.busy || props.disabled) return
   for (const file of batch) {
     const [type] = fileFormat(file.name)
     files.value.push({key: ++sequence, file, type, title: file.name.replace(/\.[^.]+$/, '').slice(0,130),
@@ -52,34 +55,45 @@ function moveUp(i) {
   const [entry] = files.value.splice(i,1)
   files.value.splice(i-1,0,entry)
 }
+async function addToDraft() {
+  if (!pending.value) return
+  if (!ready.value || props.disabled) throw new Error('请核对待上传文件、标题和视频时长')
+  await api('/courses/' + props.courseId + '/material-batches','POST',{
+    topic:topic.value, supplement:props.supplement,
+    items:files.value.map(({assetId,title,seconds,required})=>({assetId,title,seconds,required})),
+  })
+  files.value=[]
+  topic.value=''
+}
+defineExpose({ pending, ready, addToDraft })
 async function save() {
-  if (!ready.value) return
+  if (!ready.value || ui.busy || props.disabled) return
   await perform(async () => {
-    await api('/courses/' + props.courseId + '/material-batches','POST',{
-      topic:topic.value, supplement:props.supplement,
-      items:files.value.map(({assetId,title,seconds,required})=>({assetId,title,seconds,required})),
-    })
-    files.value=[]
-    topic.value=''
+    await addToDraft()
     emit('saved')
-  }, props.supplement ? '已送组织发展部审核，原学习进度不变' : '课件已加入草稿，可继续添加或提交课程审核')
+  }, props.supplement ? '已送组织发展部审核，原学习进度不变' : props.revision ? '已加入修改稿，可在下方调整' : '课件已加入草稿，可继续添加或提交课程审核')
 }
 </script>
 <template>
-  <form @submit.prevent="save">
+  <form @submit.prevent="save" :class="{revision}">
     <p v-if="supplement" class="notice">
       已发布课程只能追加选看资料。组织发展部审核通过后，所有获授权的学员可在课程资料中查看，原成绩和进度保持不变。
     </p>
-    <p v-else class="notice">每个必修视频单独计入章节，默认有效时长和覆盖率均须达到 95%。选看视频归入课程资料。</p>
-    <label class="field"><span>所属主题</span><input v-model.trim="topic" required maxlength="60" placeholder="例如　设备点检 · 现场示范"></label>
-    <label class="upload-zone batch-drop" :class="{hovering}"
+    <p v-else-if="!revision" class="notice">每个必修视频单独计入章节，默认有效时长和覆盖率均须达到 95%。选看视频归入课程资料。</p>
+    <label v-if="!revision" class="field"><span>所属主题</span><input v-model.trim="topic" required maxlength="60" placeholder="例如　设备点检 · 现场示范"></label>
+    <label class="upload-zone batch-drop" :class="{hovering: hovering && !disabled, disabled}"
       @dragover.prevent="hovering=true" @dragleave="hovering=false" @drop.prevent="append($event.dataTransfer.files)">
       <Icon name="upload" :size="24"/>
-      <strong>拖入多个视频或文档，或点击选择</strong>
+      <strong>{{ revision ? '点击上传或拖入新资料、视频' : '拖入多个视频或文档，或点击选择' }}</strong>
       <p>MP4、WebM、Word、Excel、PPT、PDF、TXT</p>
-      <input aria-label="批量选择课件" type="file" multiple :disabled="!!ui.busy" :accept="allowedFiles" @change="append($event.target.files); $event.target.value = ''">
+      <input aria-label="批量选择课件" type="file" multiple :disabled="!!ui.busy || disabled" :accept="allowedFiles" @change="append($event.target.files); $event.target.value = ''">
     </label>
-    <p class="notice gold">演示文件只在本次打开的页面内可用。请直接切换身份完成审核，刷新后需重新选择文件。</p>
+    <label v-if="revision && files.length" class="field">
+      <span>所属主题（选填）</span>
+      <input v-model.trim="topic" maxlength="60" placeholder="可给这批文件添加同一主题">
+    </label>
+    <p v-if="revision && files.length" class="queue-note">必修视频计入章节，必读文档计入完课要求。保存或送审时会自动加入已就绪的文件。</p>
+    <p v-if="!revision" class="notice gold">演示文件只在本次打开的页面内可用。请直接切换身份完成审核，刷新后需重新选择文件。</p>
     <div v-for="(entry,i) in files" :key="entry.key" class="batch-entry">
       <div class="batch-head">
         <strong>{{i+1}}　{{entry.file.name}}</strong>
@@ -92,12 +106,12 @@ async function save() {
       <div v-else class="batch-edits">
         <label class="field">标题<input v-model.trim="entry.title" required maxlength="130"></label>
         <label class="field" v-if="entry.type==='VIDEO' && entry.required">标准时长（秒）<input type="number" v-model.number="entry.seconds" required min="1" max="86400"></label>
-        <label v-if="!supplement"><input type="checkbox" v-model="entry.required"> 必修</label>
+        <label v-if="!supplement"><input type="checkbox" v-model="entry.required"> {{ entry.type === 'VIDEO' ? '必修' : '必读' }}</label>
       </div>
     </div>
-    <footer class="form-actions">
+    <footer v-if="!revision || pending" class="form-actions">
       <span class="caption">共 {{files.length}} 份课件</span>
-      <button class="btn" :disabled="!ready || ui.busy > 0">{{supplement ? '提交补充审核' : '批量加入课程'}}</button>
+      <button class="btn" :disabled="!ready || disabled || ui.busy > 0">{{supplement ? '提交补充审核' : revision ? '加入修改稿' : '批量加入课程'}}</button>
     </footer>
   </form>
 </template>
@@ -111,4 +125,12 @@ async function save() {
 .batch-edits{margin-top:10px}
 .batch-edits .field:first-child{flex:1;min-width:160px}
 .batch-edits .field:nth-child(2){width:124px}
+.revision .batch-drop{position:relative;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;padding:23px 14px;margin:16px 0 12px}
+.revision .batch-drop svg,.revision .batch-drop strong,.revision .batch-drop p{margin:0}
+.revision .batch-drop p{flex:0 0 100%;color:#577499;font-size:12px}
+.revision .batch-drop input{position:absolute;inset:0;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+.revision .batch-drop:focus-within{outline:2px solid var(--blue);outline-offset:2px}
+.disabled{opacity:.55}
+.revision .form-actions{margin:0;padding:14px 0 0;border:none;flex-wrap:wrap}
+.queue-note{font-size:12px;line-height:1.7;color:#536b88;margin:10px 0}
 </style>

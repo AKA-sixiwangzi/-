@@ -1,6 +1,7 @@
 <script setup>
 import { useRoute } from 'vue-router'
 import { categories as categoryNames } from '../lib/categories.js'
+import EditCourse from '../components/EditCourse.vue'
 import AccessRoster from '../components/AccessRoster.vue'
 import { courseAccessCounts } from '../lib/access-roster.js'
 import CourseVisibility from '../components/CourseVisibility.vue'
@@ -92,7 +93,8 @@ async function create(){
           <h2>{{g.display.title}}</h2>
           <span class="muted">{{g.display.category}} · {{name(g.display.owner_id)}}</span>
         </div>
-        <button v-if="g.current && !g.revising" class="btn outline small" @click="start(g.current)"><Icon name="plus" :size="15"/>发起修订</button>
+        <EditCourse v-if="g.current?.owner_id === session.demoId" :course="g.current" :courses="data.courses" from="creation" primary/>
+        <button v-else-if="g.current && !g.revising" class="btn outline small" @click="start(g.current)"><Icon name="plus" :size="15"/>发起修订</button>
         <small v-else-if="g.revising" class="muted">V{{revision(g.revising)}} 修订中</small>
       </header>
       <div class="timeline">

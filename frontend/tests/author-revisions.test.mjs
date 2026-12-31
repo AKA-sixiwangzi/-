@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createDemo } from '../src/lib/demo.js'
-import { revisionFor } from '../src/lib/academy-catalog.js'
+import { hasCourseChanges, newRevision, revisionFor } from '../src/lib/academy-catalog.js'
 
 function fixture() {
   let saved
@@ -26,7 +26,7 @@ test('创建人只能生成一份独立修改稿，不能直接改发布版或�
     assert.throws(() => call('/courses/1/revisions', 'POST', { reason: '越权' }, uid), {status:403})
   }
   assert.throws(() => call('/courses/1', 'PUT', { title: '直接修改' }))
-  assert.throws(() => call('/courses/1/revisions', 'POST', {reason:' '}), /修改说明/)
+  assert.throws(() => call('/courses/1/revisions', 'POST', {reason:'长'.repeat(501)}), /修改说明/)
   const draft = edit()
   assert.throws(edit, /已有修订稿/)
   assert.throws(() => call('/courses/1/archive', 'POST'), /修订稿/)
@@ -92,6 +92,7 @@ test('组织发展部独立退回并复核同一份修改稿，批准后保留�
   assert.ok(!call('/teaching/courses').some(c => [id, archived.id].includes(c.id)))
   const next = edit()
   assert.equal(next.revision, 4)
+  call('/courses/' + next.id, 'PUT', {title:'安全规范与培训实务'})
   submit(next.id)
   review(next.id)
   const v3 = demo.read().courses.find(c => c.status === 'ARCHIVED' && c.revision === 3)
@@ -164,6 +165,7 @@ test('删减必修内容后立即同步已达标学员的完课和考试先修�
 test('并行审核的补充资料与管理员最新授权不会被较早的修订稿覆盖', () => {
   const { call, edit, submit, review, read, file } = fixture()
   const {id} = edit()
+  call('/courses/' + id, 'PUT', {title:'安全操作与自查'})
   submit(id)
   call('/admin/courses/1/visibility','PUT',{public:true,reason:'全员可见'},1)
   const extra = call('/courses/1/material-batches','POST',{
@@ -175,4 +177,142 @@ test('并行审核的补充资料与管理员最新授权不会被较早的修�
   assert.equal(read(1).course.elective, true)
   assert.deepEqual(read(1).materials.at(-1),pdf)
   assert.equal(read(1).materials.filter(m => m.id === pdf.id).length, 1)
+})
+
+test('创建人先上传文档和视频，无需填写说明即可保存，提交时才要求说明', () => {
+  const { demo, call, submit, review, read, file } = fixture()
+  const original = read(1)
+  const {id, change_note} = call('/courses/1/revisions', 'POST')
+  assert.equal(change_note, '')
+  const url = '/courses/' + id
+  assert.equal(hasCourseChanges(original, read(id)), false)
+  call(url + '/material-batches', 'POST', {
+    topic:'新版操作流程', supplement:false, items:[
+      {title:'检查单',assetId:file('检查单.pdf','application/pdf'),required:true},
+      {title:'示范',assetId:file('示范.mp4'),required:true,seconds:45},
+    ],
+  })
+  call(url, 'PUT', {change_note:'  '})
+  const saved = read(id)
+  assert.equal(saved.course.change_note, '')
+  assert.equal(saved.materials.at(-1).file_name, '检查单.pdf')
+  assert.equal(saved.lessons.at(-1).file_name, '示范.mp4')
+  assert.equal(hasCourseChanges(original, saved), true)
+  assert.throws(() => submit(id), /修改说明/)
+  assert.throws(() => call(url + '/submit-review', 'POST', {change_note:'长'.repeat(501)}), /修改说明/)
+  assert.equal(read(id).course.status, 'DRAFT')
+  assert.ok(!demo.read().notifications.some(n => n.link === '/reviews?course=' + id))
+  call(url + '/submit-review', 'POST', {change_note:' 更新示范和检查单 '})
+  assert.equal(read(id, 1).course.change_note, '更新示范和检查单')
+  assert.deepEqual(read(1,7), original)
+  review(id)
+  assert.equal(read(1,7).materials.at(-1).file_name, '检查单.pdf')
+  assert.equal(read(1,7).lessons.at(-1).video_asset_id, '示范.mp4')
+})
+
+test('只写说明、未关联的文件、改后还原和其他人审核通过的补充材料都不构成修改', () => {
+  const { demo, call, edit, submit, read, file } = fixture()
+  const {id} = edit()
+  const url = '/courses/' + id
+  const draft = read(id)
+  const lesson = draft.lessons[0]
+  const item = url + '/lessons/' + lesson.id
+  call(item, 'PUT', {sortOrder:2})
+  assert.equal(hasCourseChanges(read(1), read(id)), true)
+  call(item, 'PUT', {sortOrder:1})
+  file('未使用.mp4')
+  assert.throws(() => submit(id), /请先修改/)
+  const extra = call('/courses/1/material-batches','POST',{
+    supplement:true,topic:'补充',items:[{title:'补充',assetId:file('补充.pdf','application/pdf')}],
+  })
+  call('/admin/supplements/' + extra.id + '/review', 'POST', {approve:true,note:'批准'},1)
+  assert.equal(hasCourseChanges(read(1), read(id)), false)
+  assert.throws(() => submit(id), /请先修改/)
+  assert.equal(read(id).course.status, 'DRAFT')
+  assert.ok(!demo.read().notifications.some(n => n.link === '/reviews?course=' + id))
+  call(url + '/materials/' + draft.materials[0].id, 'PUT', {required:!draft.materials[0].required})
+  submit(id)
+  assert.equal(read(id,1).course.status, 'PENDING')
+})
+
+test('核对真实变化兼容原始行与接口数据，附件更换、正文、链接和观看要求均可独立送审', () => {
+  const { demo, edit, read } = fixture()
+  const {id} = edit()
+  const s = demo.read()
+  const original = {
+    course:s.courses.find(c => c.id === 1),
+    lessons:s.lessons.filter(l => l.course_id === 1),
+    materials:s.materials.filter(m => m.course_id === 1),
+  }
+  const draft = read(id)
+  assert.equal(hasCourseChanges(original, draft), false)
+  for (const [field, value] of [
+    ['course',{category:'新分类'}], ['course',{title:'新课名'}], ['course',{description:'新介绍'}],
+    ['lessons',{coverage_threshold:0.8}], ['lessons',{time_threshold:0.8}],
+    ['lessons',{duration_seconds:40}], ['lessons',{video_asset_id:'新视频'}],
+    ['materials',{asset_id:'新附件'}], ['materials',{external_url:'https://example.org/'}],
+    ['materials',{content:'新版讲稿'}], ['materials',{material_type:'PDF'}],
+  ]) {
+    const next = structuredClone(draft)
+    Object.assign(field === 'course' ? next.course : next[field][0], value)
+    assert.equal(hasCourseChanges(original, next), true, Object.keys(value)[0])
+  }
+})
+
+test('离开时仅清理本人新开的空修改稿和它的副本，管理员独立修订仍需说明', () => {
+  const { demo, call, read } = fixture()
+  const before = demo.read()
+  assert.throws(() => newRevision(before, 1, 1, ' '), /修改说明/)
+  const draft = call('/courses/1/revisions','POST',{reason:' '})
+  assert.equal(draft.discardable, true)
+  const discard = '/courses/' + draft.id + '/discard-empty-revision'
+  for (const uid of [1,7,9]) assert.throws(() => call(discard,'POST',{},uid), {status:403})
+  assert.throws(() => call('/courses/1/discard-empty-revision','POST'), {status:409})
+  assert.throws(() => call('/courses/5/discard-empty-revision','POST',{},7), {status:409})
+  call(discard,'POST')
+  assert.throws(() => read(draft.id), {status:404})
+  const after = demo.read()
+  for (const field of ['courses','lessons','materials','enrollments','reviews','notifications'])
+    assert.deepEqual(after[field], before[field])
+  assert.equal(call('/courses/1/revisions','POST').status, 'DRAFT')
+})
+
+test('清理接口不移除保存过、改过又还原、已送审或已退回的稿件', () => {
+  const { call, submit, review, read } = fixture()
+  const {id} = call('/courses/1/revisions','POST')
+  const url = '/courses/' + id
+  const discard = () => call(url + '/discard-empty-revision','POST')
+  const row = read(id).materials[0]
+  call(url + '/materials/' + row.id,'PUT',{content:'更新讲义'})
+  assert.throws(discard, {status:409})
+  call(url + '/materials/' + row.id,'PUT',{content:row.content})
+  assert.throws(discard, {status:409})
+  const originalTitle = read(1).course.title
+  call(url,'PUT',{title:'新课名',change_note:'更新规范'})
+  submit(id)
+  assert.throws(discard, {status:409})
+  review(id, false, '请重新核对名称')
+  assert.throws(discard, {status:409})
+  call(url,'PUT',{title:originalTitle,change_note:''})
+  assert.throws(discard, {status:409})
+  assert.equal(read(id).course.review_note,'请重新核对名称')
+})
+
+test('修改稿可直接加入无主题课件，沿用文件标题，已加入的文件不会被空稿清理', () => {
+  const { call, read, file } = fixture()
+  const { id } = call('/courses/1/revisions', 'POST')
+  const url = '/courses/' + id
+  const batch = {supplement:false, topic:'', items:[
+    {title:'班前准备', assetId:file('班前准备.pdf','application/pdf'), required:true},
+    {title:'操作示范', assetId:file('操作示范.mp4'), required:true, seconds:30},
+  ]}
+  assert.equal(call(url + '/material-batches', 'POST', batch).count, 2)
+  const updated = read(id)
+  assert.equal(updated.materials.at(-1).title, '班前准备')
+  assert.equal(updated.lessons.at(-1).title, '操作示范')
+  assert.ok(!updated.course.discardable)
+  assert.throws(() => call(url + '/discard-empty-revision','POST'),{status:409})
+  assert.throws(() => call('/courses/1/material-batches','POST',{...batch,supplement:true}), /主题/)
+  call(url + '/submit-review','POST',{change_note:'补充班前检查培训材料'})
+  assert.equal(read(id).course.status, 'PENDING')
 })
