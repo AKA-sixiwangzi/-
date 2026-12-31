@@ -4,7 +4,7 @@ import { pathRoster, courseRoster } from './access-roster.js'
 import { dispatchHomework } from './demo-homework.js'
 import { saveMaterialPaper } from './material-paper.js'
 import { canStudy, grantEnrollment, migratePublicSignups, setVisibility } from './course-access.js'
-import { approveRevision } from './academy-catalog.js'
+import { approveRevision, newRevision, revisionFor } from './academy-catalog.js'
 import { stageAccess } from './stage-access.js'
 import { dispatchPaths } from './demo-paths.js'
 import { enrichAcademy } from './electives.js'
@@ -132,6 +132,20 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       const c0 = course(c)
       if (!isAdmin && c0.owner_id !== me.id) fail('只能管理自己的课程', 403)
       return c0
+    }
+    const ownCourse = id => {
+      const value = course(id)
+      if (value.owner_id !== me.id) fail('只有课程创建人可以修改课程', 403)
+      return value
+    }
+    const courseInfo = (body, current = {}) => {
+      const { title, category, description } = { ...current, ...body }
+      if (typeof title !== 'string' || !title.trim() || title.length > 200)
+        fail('请填写课程名称（1至200字）', 400)
+      if (typeof category !== 'string' || !category.trim()) fail('请选择课程分类', 400)
+      if (description != null && (typeof description !== 'string' || description.length > 3000))
+        fail('课程介绍最多3000字', 400)
+      return {title:title.trim(), category:category.trim(), description:description?.trim() || ''}
     }
     const notice = (user, title, text, link) =>
       s.notifications.push({
@@ -518,41 +532,62 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
         (c) => c.status === 'PUBLISHED' && (isAdmin || canStudy(s, me.id, c)),
       )
     else if (path === '/courses' && method === 'POST') {
-      result = { ...body, id: next(s.courses), owner_id: me.id, status: 'DRAFT', tone: 'craft', elective:false }
+      result = { ...courseInfo(body), id: next(s.courses), owner_id: me.id, status: 'DRAFT', tone: 'craft', elective:false }
       s.courses.push(result)
       log('COURSE_CREATE', result.id, body.title)
-    } else if (path === '/teaching/courses') result = s.courses.filter((c) => c.owner_id === me.id)
+    } else if (/^\/courses\/\d+\/revisions$/.test(path) && method === 'POST') {
+      ownCourse(id)
+      result = newRevision(s, me.id, id, body.reason)
+    } else if (path === '/teaching/courses') result = s.courses.filter(c => c.owner_id === me.id && !c.student_snapshot)
     else if (path === '/admin/courses/pending') {
       admin()
       result = s.courses.filter((c) => c.status === 'PENDING')
     } else if (/^\/admin\/courses\/\d+\/review$/.test(path)) {
       admin()
       const c = course(id)
-      if (c.owner_id === me.id) fail('不能审核自己的课程')
+      if (method !== 'POST' || typeof body.approve !== 'boolean') fail('请选择审核决定', 400)
+      if (c.owner_id === me.id) fail('不能审核自己的课程', 403)
       if (c.status !== 'PENDING') fail('课程不处于待审核状态')
-      if (body.approve && c.revises) approveRevision(s, c, me)
-      c.status = body.approve ? 'PUBLISHED' : 'REJECTED'
-      c.review_note = body.note
+      const note = requiredText(body.note, '审核说明')
+      let reviewed = c
+      if (body.approve && c.revises) reviewed = approveRevision(s, c, me) || c
+      reviewed.status = body.approve ? 'PUBLISHED' : 'REJECTED'
+      reviewed.review_note = note
+      // Removing a requirement can complete an existing enrolment immediately.
+      // Keep the course, plan and exam prerequisite views in sync at publication.
+      if (body.approve && c.owner_edit) {
+        for (const row of s.enrollments) {
+          if (row.course_id === reviewed.id && !row.completed && enrolled(row.user_id, reviewed.id))
+            content.status(reviewed.id, row.user_id, true)
+        }
+      }
       s.reviews.push({
         id: next(s.reviews),
-        course_id: id,
+        course_id: reviewed.id,
         actor_id: me.id,
         action: body.approve ? 'APPROVE' : 'REJECT',
-        note: body.note,
+        note,
         created_at: iso(),
       })
       if (body.approve) {
-        const u = s.users.find((u) => u.id === c.owner_id)
+        const u = s.users.find(u => u.id === c.owner_id)
         if (!u.roles.includes('INSTRUCTOR')) u.roles.push('INSTRUCTOR')
       }
-      notice(c.owner_id, body.approve ? '课程审核通过' : '课程审核驳回', body.note, body.approve ? '/courses/' + id + '?preview=1' : '/creation?edit=' + id)
-      log('COURSE_REVIEW', id, body.note)
+      notice(c.owner_id, body.approve ? '课程审核通过' : '课程审核驳回', c.title + ' · ' + note,
+        body.approve ? '/teaching?detail=' + reviewed.id : '/creation?edit=' + id)
+      log('COURSE_REVIEW', reviewed.id, note)
     } else if (/^\/courses\/\d+$/.test(path)) {
       const c = course(id)
       if (method === 'PUT') {
-        manage(id)
-        if (!['DRAFT', 'REJECTED'].includes(c.status)) fail('已发布课程不可编辑')
-        Object.assign(c, body, { status: 'DRAFT', elective: c.elective })
+        ownCourse(id)
+        if (!['DRAFT', 'REJECTED'].includes(c.status)) fail('当前版本不可直接编辑，请在已发布课程上选择修改课程')
+        if (c.owner_edit && body.change_note !== undefined) {
+          if (typeof body.change_note !== 'string' || !body.change_note.trim() || body.change_note.length > 500)
+            fail('请填写修改说明（1至500字）', 400)
+          c.change_note = body.change_note.trim()
+        }
+        Object.assign(c, courseInfo(body, c), { status: 'DRAFT' })
+        log('COURSE_DRAFT_UPDATE', id, c.title)
         result = c
       } else {
         if (c.status==='ARCHIVED' && !isAdmin) fail('课程已归档',403)
@@ -565,7 +600,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
         }
       }
     } else if (/^\/courses\/\d+\/lessons$/.test(path)) {
-      const c = manage(id)
+      const c = ownCourse(id)
       if (!['DRAFT', 'REJECTED'].includes(c.status)) fail('仅草稿可编辑')
       result = {
         id: next(s.lessons),
@@ -579,7 +614,10 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       }
       s.lessons.push(result)
     } else if (/^\/courses\/\d+\/archive$/.test(path)) {
-      manage(id).status = 'ARCHIVED'
+      const c = manage(id)
+      if (c.status !== 'PUBLISHED') fail('仅已发布的课程可以下架')
+      if (revisionFor(s.courses, c)) fail('该课程仍有修订稿，暂时不能下架')
+      c.status = 'ARCHIVED'
     } else if (/^\/courses\/\d+\/reviews$/.test(path)) {
       manage(id)
       result = s.reviews.filter((r) => r.course_id === id)
@@ -593,16 +631,14 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       result = progress(me.id, id)
     } else if (/^\/courses\/\d+\/learners$/.test(path)) {
       manage(id)
+      const seconds = effectiveTimes(s)
       result = s.enrollments
         .filter((e) => e.course_id === id && enrolled(e.user_id,id))
         .map((e) => ({
           ...s.users.find((u) => u.id === e.user_id),
           password: undefined,
           ...e,
-          effective_seconds: progress(e.user_id, id).reduce(
-            (sum, p) => sum + p.effective_seconds,
-            0,
-          ),
+          effective_seconds: seconds(e),
         }))
     } else if (/^\/lessons\/\d+\/sessions$/.test(path)) {
       const l = s.lessons.find((l) => l.id === id) || fail('章节不存在', 404)
@@ -1056,7 +1092,7 @@ export function createDemo(storage, now = () => Date.now(), academy = false) {
       }
     } else if (path === '/dashboards/teaching')
       result = s.courses
-        .filter((c) => c.owner_id === me.id)
+        .filter(c => c.owner_id === me.id && !c.student_snapshot)
         .map((c) => ({
           ...c,
           learner_count: s.enrollments.filter((e) => e.course_id === c.id).length,

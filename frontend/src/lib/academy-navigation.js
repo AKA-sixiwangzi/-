@@ -42,7 +42,7 @@ export function navigationGroups(roles) {
   if (instructor) {
     groups.push({
       name: '授课工作', icon: 'teach', work: true, items: [
-        item('/teaching', 'teach', '我的课程 · 授课工作台', '查看学员进度，批改作业', '作业评价 学习情况与作业 导出学习记录'),
+        item('/teaching', 'teach', '我的课程 · 授课工作台', '查看详情、修改课程与跟进学员', '课程详情 课程修订 编辑课程 批改作业 作业评价 学习情况与作业 导出学习记录'),
         item('/teaching/plans', 'calendar', '讲师培训计划', admin ? '查看授课计划执行进度' : '拟定授课计划，跟进学员进度', '讲师计划 带班 授课安排'),
         attendance,
         item('/assessment', 'file', '题库与试卷', '从附件出题，组卷并发布', '课程题库 生成试卷 组卷', [

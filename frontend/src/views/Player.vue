@@ -45,6 +45,17 @@ const route = useRoute(),
   work = ref({ assignments: [], submissions: [] }),
   rating = ref(5),
   comment = ref('')
+const backLink = computed(() => {
+  if (session.mode === 'demo' && preview.value) {
+    if (route.query.from === 'reviews')
+      return { to: { path: '/reviews', query: { course: id } }, label: '返回课程审核' }
+    if (detail.value?.course.owner_id === session.demoId) {
+      const path = route.query.from === 'teaching' ? '/teaching' : '/creation'
+      return { to: { path, query: { detail: id } }, label: '返回课程详情' }
+    }
+  }
+  return { to: '/courses', label: '返回课程中心' }
+})
 let sid = '',
   seq = 1,
   draining = null,
@@ -441,11 +452,12 @@ onUnmounted(() => {
 })
 </script>
 <template>
-  <RouterLink to="/courses" class="back-link"
-    ><Icon name="arrow" :size="15" />返回课程中心</RouterLink
-  ><LoadState :loading="loading" :error="error" @retry="reload"
-    ><template v-if="detail"
-      ><div class="page-heading">
+  <RouterLink :to="backLink.to" class="back-link">
+    <Icon name="right" :size="15"/> {{ backLink.label }}
+  </RouterLink>
+  <LoadState :loading="loading" :error="error" @retry="reload">
+    <template v-if="detail">
+      <div class="page-heading">
         <div>
           <p class="eyebrow">COURSE CLASSROOM</p>
           <h1>{{ detail.course.title }}</h1>

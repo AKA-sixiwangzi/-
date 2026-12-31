@@ -101,23 +101,27 @@ export function blockers(s, id) {
   return items
 }
 export function newRevision(s, actorId, id, text) {
-  member(s, actorId, true)
+  const actor = member(s, actorId)
   const original = s.courses.find((c) => c.id === id)
   requireValue(original?.status === 'PUBLISHED', '仅能修订当前发布版')
+  const ownerEdit = original.owner_id === actorId
+  requireValue(ownerEdit || actor.roles.includes('ADMIN'), '仅创建人可修改自己的课程')
   member(s, original.owner_id)
   requireValue(!s.courses.some((c) => c.revises === id && c.status !== 'ARCHIVED'), '已有修订稿，请勿重复创建')
-  requireValue(text?.trim(), '请写明修改原因')
+  requireValue(typeof text === 'string' && text.trim() && text.length <= 500, '请填写修改说明（1至500字）')
   const draft = { ...original, id: next(s.courses), family_id: family(original), revises: id,
     revision: revision(original) + 1, change_note: text.trim(), review_note: null,
-    revision_actor: actorId, status: 'DRAFT' }
+    revision_actor: actorId, owner_edit: ownerEdit, status: 'DRAFT' }
+  delete draft.published_at
+  if (ownerEdit) draft.base_material_ids = s.materials.filter(m => m.course_id === id).map(m => m.id)
   s.courses.push(draft)
   for (const records of [s.materials, s.lessons]) {
     let n = next(records)
     for (const item of records.filter((entry) => entry.course_id === id)) {
-      records.push({ ...item, sample_id: item.sample_id ?? item.id, course_id: draft.id, id: n++ })
+      records.push({ ...item, source_item_id: item.id, sample_id: item.sample_id ?? item.id, course_id: draft.id, id: n++ })
     }
   }
-  notice(s, draft.owner_id, '课程修订稿已生成', draft.title + ' · ' + draft.change_note + '，请在我的课程创作中编辑并送审。', '/creation?edit=' + draft.id)
+  if (!ownerEdit) notice(s, draft.owner_id, '课程修订稿已生成', draft.title + ' · ' + draft.change_note + '，请在我的课程创作中编辑并送审。', '/creation?edit=' + draft.id)
   audit(s, actorId, 'REVISION_CREATE', draft.id, draft.change_note)
   return draft
 }
@@ -127,6 +131,12 @@ export function approveRevision(s, draft, actor) {
   requireValue(original?.status === 'PUBLISHED' && draft.status === 'PENDING' &&
     family(original) === family(draft) && original.owner_id === draft.owner_id, '原版状态已改变，暂不能切换版本')
   requireValue(draft.owner_id !== actor.id, '不能审核自己创建的课程')
+  member(s, original.owner_id)
+  if (draft.owner_edit) {
+    requireValue(draft.revision_actor === original.owner_id && revision(draft) === revision(original) + 1,
+      '修订稿与已发布课程不一致，请刷新后再试')
+    return publishOwnerEdit(s, original, draft, actor.id)
+  }
   const holds = blockers(s, original.id)
   requireValue(!holds.length, '暂缓切换，原版仍关联' + holds.join('、') + '。请先处理相关安排。')
   draft.elective = !!original.elective
@@ -135,4 +145,74 @@ export function approveRevision(s, draft, actor) {
   original.replaced_by = draft.id
   draft.published_at = when()
   audit(s, actor.id, 'REVISION_SWITCH', draft.id, '原课 #' + original.id + ' 已归档。' + draft.change_note)
+}
+
+// Author corrections update the same course, so plans, permissions, exams and
+// assignments stay attached. The original edition and its roster are read-only.
+function publishOwnerEdit(s, original, draft, reviewer) {
+  const at = when()
+  const previous = {
+    ...original, id: next(s.courses), family_id: family(original), revision: revision(original),
+    status: 'ARCHIVED', archived_at: at, replaced_by: original.id,
+    student_snapshot: s.enrollments.filter(e => e.course_id === original.id)
+      .map(({ user_id, completed, completed_at }) => ({ user_id, completed, completed_at })),
+  }
+  s.courses.push(previous)
+  for (const registration of s.enrollments) {
+    if (registration.course_id === original.id && registration.completed)
+      registration.completed_revision ??= previous.revision
+  }
+  // Reuse ids for unchanged content only. A replacement must never inherit
+  // playback segments or reading acknowledgements from the old file.
+  for (const kind of ['lessons', 'materials']) {
+    const entries = s[kind]
+    const originals = entries.filter(r => r.course_id === original.id)
+    const updates = entries.filter(r => r.course_id === draft.id)
+    const bySource = new Map(updates.map(r => [r.source_item_id, r]))
+    const keep = []
+    let nextId = next(entries)
+    for (const row of originals) {
+      if (kind === 'materials' && !draft.base_material_ids.includes(row.id)) {
+        // A separately reviewed supplement arrived while the author was editing.
+        keep.push({ ...row })
+        row.id = nextId++
+      }
+      const edited = bySource.get(row.id)
+      const fields = kind === 'lessons' ? ['video_asset_id']
+        : ['asset_id', 'external_url', 'content', 'material_type']
+      if (edited && fields.every(k => (edited[k] ?? '') === (row[k] ?? ''))) {
+        row.sample_id ??= row.id
+        const oldId = row.id
+        row.id = edited.id
+        edited.id = oldId
+      } else if (kind === 'lessons') {
+        for (const session of s.sessions) if (session.lesson_id === row.id) session.active = false
+      }
+      row.course_id = previous.id
+    }
+    for (const row of updates) {
+      row.course_id = original.id
+      delete row.source_item_id
+    }
+    entries.push(...keep)
+  }
+  for (const review of s.reviews) {
+    if (review.course_id === original.id) review.course_id = previous.id
+    else if (review.course_id === draft.id) review.course_id = original.id
+  }
+  Object.assign(original, {
+    title: draft.title, category: draft.category, description: draft.description,
+    family_id: previous.family_id, revision: draft.revision, published_at: at,
+    change_note: draft.change_note, revision_actor: draft.revision_actor,
+  })
+  s.courses.splice(s.courses.indexOf(draft), 1)
+  audit(s, reviewer, 'OWNER_REVISION_PUBLISH', original.id,
+    'V' + previous.revision + ' → V' + draft.revision + '，送审稿 #' + draft.id + '。' + draft.change_note)
+  return original
+}
+
+export function revisionFor(courses, course) {
+  return course.status === 'PUBLISHED'
+    ? courses.find(c => c.revises === course.id && ['DRAFT','PENDING','REJECTED'].includes(c.status))
+    : undefined
 }

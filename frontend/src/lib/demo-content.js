@@ -11,7 +11,6 @@ export function createDemoContent(context) {
     fail,
     admin,
     course,
-    manage,
     enrolled,
     ensureAccess,
     progress,
@@ -25,7 +24,8 @@ export function createDemoContent(context) {
     return bytes
   }
   const editable = (id) => {
-    const row = manage(id)
+    const row = course(id)
+    if (row.owner_id !== me.id) fail('只有课程创建人可以编辑和提交审核', 403)
     if (!['DRAFT', 'REJECTED'].includes(row.status)) fail('仅草稿或驳回课程可编辑', 409)
     return row
   }
@@ -54,9 +54,12 @@ export function createDemoContent(context) {
     const videoCompleted = videos.filter((row) => row.completed).length
     const materialCompleted = required.filter((row) => row.acknowledged).length
     const total = videos.length + required.length
-    const completed = total > 0 && videoCompleted + materialCompleted === total
-    if (update && enrolled(userId, id)) {
-      const registration = enrolled(userId, id)
+    // New material is still readable after a revision. Learners who have
+    // already completed a prior edition keep their result and its timestamp.
+    const registration = enrolled(userId, id)
+    const credited = registration?.completed_revision != null && !!registration.completed
+    const completed = credited || (total > 0 && videoCompleted + materialCompleted === total)
+    if (update && registration && !credited) {
       registration.completed = completed
       registration.completed_at = completed ? registration.completed_at || iso() : null
     }
@@ -67,32 +70,28 @@ export function createDemoContent(context) {
       materialCompleted,
       materialTotal: required.length,
       materials,
-      percent: total ? ((videoCompleted + materialCompleted) / total) * 100 : 0,
+      percent: credited ? 100 : total ? ((videoCompleted + materialCompleted) / total) * 100 : 0,
     }
   }
   const validateMaterial = (row) => {
     const type = row.material_type
+    if (typeof row.content !== 'string' || row.content.length > 200000 || typeof row.required !== 'boolean')
+      fail('资料内容或必读标记不正确', 400)
     const asset = row.asset_id ? s.files.find((file) => file.id === row.asset_id) : null
     const mime = asset?.content_type || ''
-    if (!['TEXT', 'PDF', 'PPT', 'WORD', 'EXCEL', 'LINK'].includes(type)) fail('资料类型不正确', 400)
+    if (!['TEXT', 'PDF', 'PPT', 'WORD', 'EXCEL', 'LINK', 'VIDEO'].includes(type)) fail('资料类型不正确', 400)
     if (row.asset_id && !asset) fail('附件不存在，请重新上传', 404)
-    if (asset && !isAdmin && asset.owner_id !== me.id) fail('附件不属于当前用户', 403)
+    if (asset && asset.owner_id !== me.id) fail('附件不属于当前用户', 403)
+    if (type === 'VIDEO' && row.required) fail('必修视频请添加为视频章节', 400)
+    if (asset && !validAssetType(asset, type)) fail('附件格式与所选资料类型不一致', 400)
     if (type === 'TEXT' && !row.content.trim() && mime !== 'text/plain') {
       fail('文本资料需要正文或文本附件', 400)
     }
-    if (['WORD', 'EXCEL'].includes(type) && !validAssetType(asset, type))
-      fail('附件格式与所选资料类型不一致', 400)
-    if (type === 'PDF' && mime !== 'application/pdf') fail('PDF资料需要上传PDF附件', 400)
-    if (
-      type === 'PPT' &&
-      ![
-        'application/vnd.ms-powerpoint',
-        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-      ].includes(mime)
-    )
-      fail('PPT资料需要上传PPT或PPTX附件', 400)
+    if (!asset && !['TEXT', 'LINK'].includes(type)) fail('请上传对应格式的附件', 400)
     if (type !== 'LINK' && row.external_url) fail('外链请使用LINK资料类型', 400)
     if (type === 'LINK') {
+      if (typeof row.external_url !== 'string' || row.external_url.length > 2048)
+        fail('请填写有效的HTTP(S)链接', 400)
       let url
       try {
         url = new URL(row.external_url)
@@ -108,6 +107,67 @@ export function createDemoContent(context) {
         fail('请填写有效的HTTP(S)链接', 400)
       }
     }
+  }
+  const titleOf = (value) => {
+    if (typeof value !== 'string' || !value.trim() || value.length > 200)
+      fail('请填写不超过 200 字的标题', 400)
+    return value.trim()
+  }
+  const validateLesson = (lesson) => {
+    if (!Number.isInteger(lesson.duration_seconds) || lesson.duration_seconds < 1 || lesson.duration_seconds > 86400)
+      fail('视频时长须为 1 至 86400 秒的整数', 400)
+    if (![lesson.coverage_threshold, lesson.time_threshold].every(n => Number.isFinite(n) && n >= 0.5 && n <= 1))
+      fail('有效覆盖和时长比例应在 0.5 到 1 之间', 400)
+    if (lesson.video_asset_id === 'demo-video') return
+    const asset = s.files.find(file => file.id === lesson.video_asset_id)
+    if (asset && asset.owner_id !== me.id) fail('视频不属于当前用户', 403)
+    if (!validAssetType(asset, 'VIDEO')) fail('请上传 MP4 或 WebM 视频', 400)
+  }
+  const orderLessons = (courseId, moved) => {
+    // The player reads the stored order, while the catalog uses sort_order.
+    const rows = s.lessons.filter(l => l.course_id === courseId && l !== moved)
+      .sort((a,b) => a.sort_order - b.sort_order)
+    if (moved) {
+      if (!Number.isInteger(moved.sort_order) || moved.sort_order < 1 || moved.sort_order > rows.length + 1)
+        fail('章节顺序超出可选范围', 400)
+      rows.splice(moved.sort_order - 1, 0, moved)
+    }
+    rows.forEach((l, index) => { l.sort_order = index + 1 })
+    let index = 0
+    s.lessons = s.lessons.map(l => l.course_id === courseId ? rows[index++] : l)
+  }
+  // Copy only editable fields. Never accept an item id, source id or course
+  // association from the request. Assets can still belong to an earlier edition.
+  function editItem(courseId, kind, itemId, method, body) {
+    editable(courseId)
+    const rows = s[kind], lesson = kind === 'lessons'
+    const row = rows.find(r => r.id === itemId && r.course_id === courseId)
+    if (!row) fail('当前草稿中找不到该条目，请刷新后重试', 404)
+    if (method === 'DELETE') {
+      rows.splice(rows.indexOf(row), 1)
+      if (lesson) orderLessons(courseId)
+      log('DRAFT_ITEM_REMOVE', courseId, row.title)
+      return
+    }
+    if (body.title !== undefined) row.title = titleOf(body.title)
+    if (lesson) {
+      const { sortOrder = row.sort_order, durationSeconds = row.duration_seconds,
+        coverageThreshold = row.coverage_threshold, timeThreshold = row.time_threshold,
+        videoAssetId = row.video_asset_id } = body
+      Object.assign(row, { duration_seconds: durationSeconds, video_asset_id: videoAssetId,
+        coverage_threshold: coverageThreshold, time_threshold: timeThreshold, sort_order: sortOrder })
+      validateLesson(row)
+      if (body.sortOrder !== undefined) orderLessons(courseId, row)
+    } else {
+      const { materialType = row.material_type, assetId = row.asset_id ?? row.assetId ?? null,
+        externalUrl = row.external_url, required = row.required, content = row.content } = body
+      Object.assign(row, { material_type: materialType, asset_id: assetId, required,
+        external_url: externalUrl || null, content })
+      delete row.assetId
+      validateMaterial(row)
+    }
+    log('DRAFT_ITEM_UPDATE', courseId, row.title)
+    return lesson ? row : materialView(row)
   }
   const canGrade = (attempt) => {
     const exam = s.exams.find((row) => row.id === attempt.exam_id) || fail('考试不存在', 404)
@@ -209,36 +269,25 @@ export function createDemoContent(context) {
         account: { username, temporaryPassword, requiresPasswordChange: true },
       })
     }
+    if ((match = path.match(/^\/courses\/(\d+)\/(lessons|materials)\/(\d+)$/))) {
+      if (!['PUT', 'DELETE'].includes(method)) fail('请求方法不支持', 405)
+      return handled(editItem(Number(match[1]), match[2], Number(match[3]), method, body))
+    }
     if ((match = path.match(/^\/courses\/(\d+)\/materials$/)) && method === 'POST') {
       const id = Number(match[1])
       editable(id)
-      if (typeof body.title !== 'string' || !body.title.trim() || body.title.length > 200)
-        fail('请填写资料标题', 400)
       const asset = body.assetId ? s.files.find((row) => row.id === body.assetId) : null
-      const office = asset && fileFormat(asset.name)[0]
-      const inferred = ['WORD', 'EXCEL'].includes(office) ? office :
-        asset?.content_type === 'application/pdf'
-          ? 'PDF'
-          : asset?.content_type?.includes('powerpoint') ||
-              asset?.content_type?.includes('presentationml')
-            ? 'PPT'
-            : 'TEXT'
+      const inferred = asset && fileFormat(asset.name)[0]
       const row = {
         id: next(s.materials),
         course_id: id,
-        title: body.title.trim(),
+        title: titleOf(body.title),
         content: body.content ?? '',
         asset_id: body.assetId ?? null,
-        material_type: body.materialType || inferred,
+        material_type: body.materialType || inferred || 'TEXT',
         external_url: body.externalUrl || null,
         required: body.required ?? false,
       }
-      if (
-        typeof row.content !== 'string' ||
-        row.content.length > 200000 ||
-        typeof row.required !== 'boolean'
-      )
-        fail('资料内容或必读标记不正确', 400)
       validateMaterial(row)
       s.materials.push(row)
       return handled(materialView(row))
@@ -246,16 +295,17 @@ export function createDemoContent(context) {
     if ((match = path.match(/^\/courses\/(\d+)\/submit-review$/)) && method === 'POST') {
       const id = Number(match[1])
       const row = editable(id)
+      if (row.revises && (typeof row.change_note !== 'string' || !row.change_note.trim()))
+        fail('请先填写修改原因再提交审核', 400)
       const videos = s.lessons.filter((lesson) => lesson.course_id === id)
-      const materials = s.materials.filter(
-        (material) => material.course_id === id && material.required,
-      )
-      if ((!videos.length && !materials.length) || videos.some((video) => !video.video_asset_id))
+      const materials = s.materials.filter((material) => material.course_id === id)
+      if (!videos.length && !materials.some(m => m.required))
         fail('请配置视频章节或必读资料', 400)
+      videos.forEach(validateLesson)
       materials.forEach(validateMaterial)
       row.status = 'PENDING'
       for (const u of s.users.filter(u => u.active && u.roles.includes('ADMIN') && u.id !== row.owner_id))
-        notice(u.id, '新课程待审核', row.title, '/reviews?course=' + id)
+        notice(u.id, row.revises ? '课程修订待审核' : '新课程待审核', row.title, '/reviews?course=' + id)
       return handled()
     }
     if ((match = path.match(/^\/materials\/(\d+)\/acknowledge$/)) && method === 'POST') {
@@ -280,6 +330,7 @@ export function createDemoContent(context) {
     if ((match = path.match(/^\/courses\/(\d+)\/learning-status$/)) && method === 'GET') {
       const id = Number(match[1])
       const row = course(id)
+      if (!isAdmin && row.status === 'ARCHIVED') fail('课程已归档', 403)
       if (
         !isAdmin &&
         row.owner_id !== me.id &&

@@ -15,7 +15,12 @@ export function completionText(row) {
 }
 
 export function effectiveTimes(state) {
-  const course = new Map(state.lessons.map(lesson => [lesson.id, lesson.course_id]))
+  // Cumulative reports include time spent on earlier versions of the same
+  // course. Player progress continues to use only the current lesson ids.
+  const archived = new Map((state.courses || []).filter(c => c.student_snapshot)
+    .map(c => [c.id, c.replaced_by]))
+  const course = new Map(state.lessons.map(lesson =>
+    [lesson.id, archived.get(lesson.course_id) ?? lesson.course_id]))
   const seconds = new Map()
   for (const item of state.segments) {
     const id = course.get(item.lesson_id)

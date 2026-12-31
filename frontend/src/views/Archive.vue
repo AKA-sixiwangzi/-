@@ -50,7 +50,7 @@ const filtered=computed(()=>families.value.map((group)=>{
   return {...group, versions}
 }).filter((g)=>g.versions.length))
 const related=(list,c)=>c.example?c[list]:data.value[list].filter((r)=>r.course_id===c.id)
-const learners=(c)=>c.example?c.students:related('enrollments',c)
+const learners=(c)=>c.example?c.students:c.student_snapshot || related('enrollments',c)
 const needs = computed(()=>edit.value ? blockers(data.value,edit.value.id) : [])
 function start(c) {edit.value=c;reason.value=''}
 async function create(){

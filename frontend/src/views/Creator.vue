@@ -1,17 +1,24 @@
 <script setup>
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { demo } from '../lib/api.js'
 import { categories, defaultCategories } from '../lib/categories.js'
 import { ref, computed } from 'vue'
 import { api, upload, perform, ui, loadMe, session } from '../lib/api.js'
 import { useLoad } from '../lib/load.js'
+import AuthorCourse from '../components/AuthorCourse.vue'
+import DraftContents from '../components/DraftContents.vue'
+import EditCourse from '../components/EditCourse.vue'
+import { revision, revisionFor } from '../lib/academy-catalog.js'
 import CourseBatch from '../components/CourseBatch.vue'
 import Modal from '../components/Modal.vue'
 import Icon from '../components/Icon.vue'
 import Status from '../components/Status.vue'
 import Empty from '../components/Empty.vue'
 import LoadState from '../components/LoadState.vue'
-const route = useRoute()
+const route = useRoute(), router = useRouter()
+const local = session.mode === 'demo'
+const editingEntry = ref(false)
+const showDetails = local && route.query.detail
 const categoryList = computed(() => [...new Set([...(session.mode==='demo' ? categories(demo.read()) : defaultCategories), form.value.category].filter(Boolean))])
 let linked = false
 const rows = ref([]),
@@ -69,6 +76,7 @@ function changeMaterialType() {
   materialUploadName.value = ''
 }
 const { loading, error, reload } = useLoad(async () => {
+  if (showDetails) return
   rows.value = await api('/teaching/courses')
   if (session.mode === 'demo') supplements.value = await api('/teaching/supplements')
   await loadMe()
@@ -79,17 +87,29 @@ const { loading, error, reload } = useLoad(async () => {
   }
 })
 async function open(c) {
+  editingEntry.value = false
   selected.value = c || null
   step.value = 'info'
   form.value = c
-    ? { title: c.title, category: c.category, description: c.description }
+    ? { title: c.title, category: c.category, description: c.description, ...(c.owner_edit ? {change_note:c.change_note} : {}) }
     : { title: '', category: '经验分享', description: '' }
   detail.value = c ? await api('/courses/' + c.id) : null
   material.value = newMaterial()
   materialUploadName.value = ''
   uploadName.value = ''
-  lesson.value.videoAssetId = ''
+  lesson.value = {title:'', sortOrder:(detail.value?.lessons.length || 0) + 1, durationSeconds:30,
+    videoAssetId:'', coverageThreshold:0.95, timeThreshold:0.95}
   dialog.value = true
+}
+async function refreshContents() {
+  detail.value = await api('/courses/' + selected.value.id)
+  selected.value = detail.value.course
+  lesson.value.sortOrder = detail.value.lessons.length + 1
+}
+async function closeEditor() {
+  dialog.value = false
+  if (route.query.edit)
+    await router.replace(route.query.from === 'teaching' ? '/teaching' : '/creation')
 }
 async function batchSaved() {
   if (supplement.value) {
@@ -101,17 +121,18 @@ async function batchSaved() {
     step.value = 'materials'
   }
 }
-async function saveInfo() {
+async function persistInfo() {
+  if (selected.value) await api('/courses/' + selected.value.id, 'PUT', form.value)
+  else selected.value = await api('/courses', 'POST', form.value)
+  await refreshContents()
+}
+async function saveInfo(leave = false) {
   await perform(async () => {
-    if (selected.value) await api('/courses/' + selected.value.id, 'PUT', form.value)
-    else {
-      selected.value = await api('/courses', 'POST', form.value)
-    }
-    detail.value = await api('/courses/' + selected.value.id)
-    selected.value = detail.value.course
-    step.value = 'content'
-    await reload()
-  }, '课程基本信息已保存')
+    await persistInfo()
+    if (leave) await closeEditor()
+    else step.value = 'content'
+    if (!leave || !route.query.edit) await reload()
+  }, leave ? '课程草稿已保存' : '课程基本信息已保存')
 }
 async function fileChange(e) {
   const f = e.target.files?.[0]
@@ -209,13 +230,21 @@ async function archive(c) {
 }
 async function submit(c) {
   await perform(async () => {
+    if (dialog.value && local) {
+      if (editingEntry.value) throw new Error('请先保存或取消当前条目的修改')
+      if (lesson.value.videoAssetId || material.value.title || material.value.assetId ||
+        material.value.content || material.value.externalUrl) throw new Error('视频或资料尚未添加，请先保存内容再提交')
+      await persistInfo()
+    }
     await api('/courses/' + c.id + '/submit-review', 'POST')
-    dialog.value = false
-    await reload()
-  }, '课程已提交审核，发布后原账号将获得内训师身份')
+    await closeEditor()
+    if (!route.query.edit) await reload()
+  }, c.revises ? '修改稿已提交组织发展部，审核通过前学员继续使用原版' : '课程已提交审核，发布后原账号将获得内训师身份')
 }
 </script>
 <template>
+  <AuthorCourse v-if="showDetails"/>
+  <template v-else>
   <div class="page-heading">
     <div>
       <p class="eyebrow">EVERYONE CAN TEACH</p>
@@ -248,25 +277,28 @@ async function submit(c) {
         <tbody>
           <tr v-for="c in rows" :key="c.id">
             <td>
-              <strong>{{ c.title }}{{ c.revises ? " · V" + c.revision : "" }}</strong>
+              <strong>{{ c.title }}{{ local ? " · V" + revision(c) : "" }}</strong>
+              <p class="caption" v-if="c.revises && ['DRAFT','PENDING','REJECTED'].includes(c.status)">修改稿 · {{ c.change_note }}</p>
               <p v-if="c.review_note" class="caption">审核说明：{{ c.review_note }}</p>
             </td>
             <td>{{ c.category }}</td>
             <td><Status :value="c.status" /></td>
             <td>
               <div class="actions">
+                <RouterLink v-if="local && c.status!=='ARCHIVED'" class="text-link" :to="{path:'/creation', query:{detail:c.id}}">课程详情</RouterLink>
+                <EditCourse v-if="local && c.status==='PUBLISHED'" :course="c" :courses="rows" from="creation"/>
                 <template v-if="['DRAFT', 'REJECTED'].includes(c.status)"
                   ><button class="text-link" @click="perform(() => open(c))">编辑内容</button
                   ><button class="text-link" :disabled="ui.busy > 0" @click="submit(c)">
                     提交审核
                   </button></template
-                ><RouterLink v-else :to="'/courses/' + c.id + '?preview=1'" class="text-link"
+                ><RouterLink v-else-if="c.status!=='ARCHIVED'" :to="'/courses/' + c.id + '?preview=1'" class="text-link"
                   >预览课程</RouterLink
-                ><RouterLink v-if="c.status === 'PUBLISHED'" to="/teaching" class="text-link"
+                ><RouterLink v-if="c.status === 'PUBLISHED'" :to="{path:'/teaching',query:{course:c.id}}" class="text-link"
                   >学习统计</RouterLink
                 ><button v-if="session.mode === 'demo' && c.status === 'PUBLISHED'" class="text-link" @click="supplement = c">补充资料</button>
                 <button
-                  v-if="c.status === 'PUBLISHED'"
+                  v-if="c.status === 'PUBLISHED' && !revisionFor(rows, c)"
                   class="text-link danger-text"
                   @click="archive(c)"
                 >
@@ -300,27 +332,32 @@ async function submit(c) {
     v-if="dialog"
     :title="selected ? '编辑课程 · ' + selected.title : '创建分享课程'"
     wide
-    @close="dialog = false"
-    ><div class="tabs page-tabs">
-      <button :class="{ active: step === 'info' }" @click="step = 'info'">01 基本信息</button
+    @close="closeEditor"
+    ><div class="notice" v-if="selected?.revises">
+      V{{ revision(selected) }} 修改稿 · 组织发展部审核通过后才会更新已发布课程。
+      <p v-if="!selected.owner_edit">{{selected.change_note}}</p>
+    </div>
+    <div class="notice gold" v-if="selected?.review_note">上次审核意见　{{ selected.review_note }}</div>
+    <div class="tabs page-tabs">
+      <button :disabled="editingEntry" :class="{ active: step === 'info' }" @click="step = 'info'">01 基本信息</button
       ><button
-        :disabled="!selected"
+        :disabled="!selected || editingEntry"
         :class="{ active: step === 'content' }"
         @click="step = 'content'"
       >
         02 视频章节（可选）</button
       ><button
-        :disabled="!selected"
+        :disabled="!selected || editingEntry"
         :class="{ active: step === 'materials' }"
         @click="step = 'materials'"
       >
         03 课程资料
       </button>
-      <button v-if="session.mode === 'demo'" :disabled="!selected"
+      <button v-if="session.mode === 'demo'" :disabled="!selected || editingEntry"
         :class="{active:step==='batch'}" @click="step='batch'">批量拖入</button>
     </div>
     <CourseBatch v-if="session.mode === 'demo' && selected" v-show="step === 'batch'" :course-id="selected.id" @saved="batchSaved" />
-    <form v-if="step === 'info'" @submit.prevent="saveInfo">
+    <form v-if="step === 'info'" @submit.prevent="saveInfo()">
       <div class="form-grid">
         <label class="field span-2"
           ><span>课程名称</span
@@ -342,21 +379,28 @@ async function submit(c) {
             placeholder="适合谁学习？学完能解决什么问题？"
           />
         </label>
+        <label v-if="selected?.owner_edit" class="field span-2">
+          <span>修改说明</span>
+          <textarea v-model="form.change_note" required maxlength="500" rows="2" placeholder="向审核人说明修改内容"></textarea>
+        </label>
       </div>
       <footer class="form-actions">
-        <button class="btn" :disabled="ui.busy > 0">
-          保存并添加学习内容<Icon name="arrow" :size="16" />
+        <button v-if="local && selected" type="button" class="btn white" :disabled="!!ui.busy" @click="saveInfo(true)">保存草稿</button>
+        <button class="btn" :class="{outline:local && selected}" :disabled="ui.busy > 0">
+          {{local && selected ? '保存并编辑内容' : '保存并添加学习内容'}}<Icon name="arrow" :size="16" />
         </button>
+        <button v-if="local && selected" type="button" class="btn" :disabled="!!ui.busy || !canSubmit" @click="submit(selected)">保存并提交审核</button>
       </footer>
     </form>
     <template v-if="step === 'content'"
       ><div class="notice">
         视频课程需核对标准时长与有效播放要求。也可跳过视频，直接添加必读文档、文字或网页资料，创建纯资料课程。
       </div>
-      <div class="caption" v-for="l in detail?.lessons" :key="l.id">
+      <DraftContents v-if="local && detail" :detail="detail" kind="lessons" @saved="refreshContents" @editing="editingEntry=$event"/>
+      <div class="caption" v-for="l in (local ? [] : detail?.lessons)" :key="l.id">
         {{ l.sort_order }}. {{ l.title }} · {{ l.duration_seconds }} 秒
       </div>
-      <form class="section-spacer" @submit.prevent="addLesson">
+      <form v-if="!editingEntry" class="section-spacer" @submit.prevent="addLesson">
         <div class="form-grid">
           <label class="field span-2"
             ><span>章节标题</span><input v-model="lesson.title" required maxlength="200" /></label
@@ -408,7 +452,8 @@ async function submit(c) {
       <p v-if="session.mode === 'demo'" class="notice gold">
         演示上传文件仅在当前页面有效，刷新后需重新上传；资料名称和学习记录会保留。正式模式由服务器保存文件。
       </p>
-      <div v-for="m in detail?.materials" :key="m.id" class="saved-material">
+      <DraftContents v-if="local && detail" :detail="detail" kind="materials" @saved="refreshContents" @editing="editingEntry=$event"/>
+      <div v-for="m in (local ? [] : detail?.materials)" :key="m.id" class="saved-material">
         <Icon :name="m.material_type === 'LINK' ? 'external' : 'file'" :size="16" />
         <div>
           <strong>{{ m.title }}</strong
@@ -418,7 +463,7 @@ async function submit(c) {
         </div>
         <span class="tag">{{ m.required ? '必读' : '选读' }}</span>
       </div>
-      <form class="section-spacer" @submit.prevent="addMaterial">
+      <form v-if="!editingEntry" class="section-spacer" @submit.prevent="addMaterial">
         <div class="form-grid">
           <label class="field"
             ><span>资料类型</span
@@ -505,6 +550,7 @@ async function submit(c) {
       </form></template
     ></Modal
   >
+  </template>
 </template>
 <style scoped>
 .saved-material {
